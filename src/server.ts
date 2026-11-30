@@ -6516,7 +6516,11 @@ function externalDoorProfiles(): string[] {
   const cwd = process.cwd();
   const groups = loadGroups();
   const out: string[] = [];
-  for (const setup of [guestSetupForCwd(cfg, cwd), waGuestSetupForCwd(cfg, cwd)]) {
+  // Every kind of door, the web widgets included (an instance holds several).
+  // A widget that is switched off counts like a bridge's closed door does: its
+  // profile is one switch away from every stranger. A deleted one is no door.
+  const widgets = widgetDoors(loadWidgets().filter((w) => w.deleted === undefined));
+  for (const setup of [guestSetupForCwd(cfg, cwd), waGuestSetupForCwd(cfg, cwd), ...widgets]) {
     const profile = setup.profile?.trim();
     if (!profile) continue;
     if (groups.find((x) => x.id === setup.group)?.nature === "external") out.push(profile);
