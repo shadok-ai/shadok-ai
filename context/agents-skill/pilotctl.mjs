@@ -149,10 +149,11 @@ export function parseArgs(argv) {
   const pos = [];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
-    if (a === "--worktree" || a === "--continue" || a === "--readonly" || a === "--force" || a === "--dry-run") flags[a.slice(2)] = true;
+    if (a === "--worktree" || a === "--continue" || a === "--readonly" || a === "--force" || a === "--dry-run" || a === "--turns") flags[a.slice(2)] = true;
     else if (
       a === "--cwd" || a === "--resume" || a === "--timeout" || a === "--profile" || a === "--parent" ||
-      a === "--name" || a === "--peer" || a === "--peer-url" || a === "--peer-token" || a === "--idle" || a === "--group"
+      a === "--name" || a === "--peer" || a === "--peer-url" || a === "--peer-token" || a === "--idle" || a === "--group" ||
+      a === "--out" || a === "--to"
     ) flags[a.slice(2)] = rest[++i];
     // Repeatable: a Skill Factory skill the new agent is born with, `name` or `name@N`.
     else if (a === "--skill") (flags.skill ||= []).push(rest[++i]);
@@ -509,6 +510,97 @@ async function cmdList(flags) {
   return { agents, resumable };
 }
 
+/**
+ * The URL of one of an agent's creator routes (`/agents/<id>/…`). Pure, so the
+ * encoding is tested without a server.
+ */
+export function agentRouteUrl(base, id, route, query = {}) {
+  if (!id) throw new Error(`usage: pilotctl ${route === "transcript" ? "transcript <id>" : "files <ls|get|put> <id>"}`);
+  const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== ""));
+  const qs = q.toString();
+  return `${base}/agents/${encodeURIComponent(id)}/${route}${qs ? `?${qs}` : ""}`;
+}
+
+async function failOf(r) {
+  let msg = `HTTP ${r.status}`;
+  try {
+    const j = await r.json();
+    if (j?.error) msg = `${j.error} (HTTP ${r.status})`;
+  } catch {}
+  return new Error(msg);
+}
+
+/**
+ * The full transcript of an agent YOU created (the server checks): every line
+ * of its `.jsonl` — tool calls and results included — or, with `--turns`, the
+ * chat as the cockpit replays it. `--out FILE` writes it there instead of
+ * printing it.
+ */
+async function cmdTranscript(id, flags) {
+  await ensureServer();
+  const r = await fetch(agentRouteUrl(httpBase(), id, "transcript", { format: flags.turns ? "turns" : undefined }), {
+    headers: authHeaders(),
+  });
+  if (!r.ok) throw await failOf(r);
+  const text = await r.text();
+  if (flags.out) {
+    fs.writeFileSync(flags.out, text);
+    return { sessionId: id, out: path.resolve(flags.out), bytes: Buffer.byteLength(text) };
+  }
+  if (flags.turns) return { sessionId: id, turns: JSON.parse(text) };
+  const entries = text.split("\n").filter(Boolean).map((l) => {
+    try {
+      return JSON.parse(l);
+    } catch {
+      return { unparsed: l };
+    }
+  });
+  return { sessionId: id, entries };
+}
+
+/**
+ * The working folder of an agent YOU created:
+ *   files ls  <id> [path]                 what is there (type, size, mtime)
+ *   files get <id> [path] [--out DIR]     copy it here (a tar, extracted into DIR)
+ *   files put <id> <local> [--to path]    seed it: <local> (a file or a folder)
+ *                                         lands inside the agent's folder, dates kept
+ * Paths on the agent's side are relative to its folder. Dates survive both ways,
+ * so a seed made with `touch -d "10 days ago"` really is ten days old there.
+ */
+async function cmdFiles(sub, id, arg, flags) {
+  await ensureServer();
+  if (sub === "ls") {
+    const r = await fetch(agentRouteUrl(httpBase(), id, "files", { path: arg, list: "1" }), { headers: authHeaders() });
+    if (!r.ok) throw await failOf(r);
+    return r.json();
+  }
+  if (sub === "get") {
+    const r = await fetch(agentRouteUrl(httpBase(), id, "files", { path: arg }), { headers: authHeaders() });
+    if (!r.ok) throw await failOf(r);
+    const out = path.resolve(flags.out || ".");
+    fs.mkdirSync(out, { recursive: true });
+    const tarball = Buffer.from(await r.arrayBuffer());
+    execFileSync("tar", ["-x", "-f", "-", "--no-same-owner", "-C", out], { input: tarball, stdio: ["pipe", "ignore", "pipe"] });
+    return { sessionId: id, out, bytes: tarball.length };
+  }
+  if (sub === "put") {
+    if (!arg) throw new Error("usage: pilotctl files put <id> <local file or folder> [--to path]");
+    const local = path.resolve(arg);
+    const st = fs.statSync(local);
+    // A folder's CONTENTS land in the target; a file lands as itself.
+    const tarArgs = st.isDirectory() ? ["-c", "-f", "-", "-C", local, "."] : ["-c", "-f", "-", "-C", path.dirname(local), "--", path.basename(local)];
+    const tarball = execFileSync("tar", tarArgs, { maxBuffer: 200 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+    const r = await fetch(agentRouteUrl(httpBase(), id, "files", { path: flags.to }), {
+      method: "PUT",
+      headers: { ...authHeaders(), "content-type": "application/x-tar" },
+      body: tarball,
+    });
+    if (!r.ok) throw await failOf(r);
+    return r.json();
+  }
+  throw new Error("usage: pilotctl files <ls|get|put> <id> …");
+}
+
 async function cmdDiff(id) {
   await ensureServer();
   const r = await fetch(`${httpBase()}/diff?session=${encodeURIComponent(id)}`, { headers: authHeaders() });
@@ -773,7 +865,9 @@ async function cmdScreen(id, flags) {
 }
 
 const HELP =
-  "usage: pilotctl <spawn|prompt|dialog|choose|toggle|confirm|freetext|list|diff|stop|reap|set-parent|screen|profile-prompt|talk|talk-handle|peer> …\n" +
+  "usage: pilotctl <spawn|prompt|dialog|choose|toggle|confirm|freetext|list|diff|transcript|files|stop|reap|set-parent|screen|profile-prompt|talk|talk-handle|peer> …\n" +
+  "       pilotctl transcript <id> [--turns] [--out FILE]   # an agent you created: its full transcript\n" +
+  "       pilotctl files <ls|get|put> <id> [path|local] [--out DIR] [--to path]   # …and its folder\n" +
   "       pilotctl set-parent <id> <parent-id|none>   # re-link or detach an agent from its parent\n" +
   "       add --peer <alias> to any command to run it against another instance's agents\n" +
   "       pilotctl peer <add <alias> <url> <ticket> [--token]|list|rm <alias>>";
@@ -879,6 +973,10 @@ export async function run(argv) {
       return cmdList(flags);
     case "diff":
       return cmdDiff(pos[0]);
+    case "transcript":
+      return cmdTranscript(pos[0], flags);
+    case "files":
+      return cmdFiles(pos[0], pos[1], pos[2], flags);
     case "stop":
       return cmdStop(pos[0], flags);
     case "reap":

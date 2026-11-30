@@ -2021,8 +2021,8 @@ client, or immediately on an explicit `stop` (which ends it for everyone).
 | `{type:"term-data", data}` | **experimental** — raw pane output (base64) for a client-side terminal emulator |
 | `{type:"gone"}` / `{type:"error", message, code?}` / `{type:"exited", code}` / `{type:"stopped"}` | session lost, errors, termination. `error.code` is `"busy"` for a prompt refused mid-turn and `"logged-out"` for a spawn refused because the instance isn't signed in, `"resume-refused"` for a `resume` whose shortened id matches no agent or several, `"unresponsive"` for a prompt that could not be delivered because the agent's terminal stopped taking input and the automatic restart did not recover it, `"turn-timeout"` for a turn whose screen kept changing for 15 min without any sign of work (a real hang — a turn that is merely long is waited on for as long as it shows work) — so a machine client needn't match on the message text |
 
-HTTP endpoints (same auth): `/usage`, `/live`, `/sessions`, `/recover`,
-`/diff`, `/channels` (its GET adds a **derived** `crons` field, and `closes` — how many schedules and webhooks closing that agent would delete — never stored),
+HTTP endpoints (same auth): `/usage`, `/live` (each row names its `group`), `/sessions`, `/recover`,
+`/diff`, `/agents/:id/transcript` (GET — the raw `.jsonl`, or `?format=turns`) and `/agents/:id/files` (GET `?path=` a tar of that path, `&list=1` a listing; PUT a tar to seed it, dates kept) — for the agent's CREATOR only among machine callers (the peer that created it, or its parent agent; a person keeps the usual group rule), run as the agent's own Unix user (`pilotctl transcript` / `pilotctl files`), `/channels` (its GET adds a **derived** `crons` field, and `closes` — how many schedules and webhooks closing that agent would delete — never stored),
 `/channels/glance` (GET — each visible row's last-message time and context %,
 read from the transcript's tail so the list fills before the agents resume),
 `/channel` (DELETE), `/groups`, `/groups/ssh` (GET — the SSH **public** key to
