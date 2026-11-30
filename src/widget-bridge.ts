@@ -195,6 +195,11 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
     const settle = () => {
       if (v.closed || !v.up) return;
       if (v.lastTool === "AskUserQuestion" && options.length) {
+        // The marker vouches for ONE question. Left set until the turn ends,
+        // it would also vouch for a permission prompt later in the same turn
+        // whose `dialog` frame arrives before its own tool call — the very
+        // race the grace timer exists for, in the other direction.
+        v.lastTool = null;
         v.dialog = dlg;
         out(v, { type: "dialog", question: dlg.question, options: dlg.options, multi: dlg.multi });
         return;
@@ -410,7 +415,10 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
     const dlg = v.dialog;
     if (!dlg || !v.up) return;
     const has = (n: unknown): n is number => typeof n === "number" && dlg.options.some((o) => o.n === n);
-    if (typeof m.text === "string" && has(m.n)) {
+    // Typed text answers an own-answer option and no other: on a plain option
+    // the terminal is not waiting for text.
+    if (typeof m.text === "string") {
+      if (!dlg.options.some((o) => o.n === m.n && o.text)) return;
       const text = m.text.trim().slice(0, 1000);
       if (!text) return;
       v.dialog = null;
