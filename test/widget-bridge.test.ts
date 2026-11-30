@@ -393,3 +393,45 @@ test("leaving the page ends nothing, and a dead upstream is said rather than lef
   // No `stop` was ever sent upstream: the agent lives on.
   assert.ok(!state.ups.some((u) => u.sent.some((f) => f.type === "stop")));
 });
+
+test("the tool call vouches for ONE question: a permission prompt later in the same turn is declined", async () => {
+  const { admitted } = rig();
+  const { ws, up } = admitted();
+  up.recv({ type: "stream-tool", name: "AskUserQuestion" });
+  up.recv({ type: "dialog", question: "Which plan?", multi: false, options: [{ n: 1, label: "Free" }, { n: 2, label: "Team" }] });
+  ws.recv({ type: "answer", n: 1 });
+  // Same turn, no turn-done: a permission prompt whose dialog frame arrives
+  // BEFORE its own tool call.
+  up.recv({ type: "dialog", question: "Do you want to proceed?", multi: false, options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }] });
+  up.recv({ type: "stream-tool", name: "Bash" });
+  await tick();
+  assert.equal(ws.types().filter((t) => t === "dialog").length, 1);
+  assert.deepEqual(up.sent.at(-1), { type: "choose", n: 2 });
+  // And when it arrives while the first question is still unanswered on screen.
+  const second = rig();
+  const b = second.admitted();
+  b.up.recv({ type: "stream-tool", name: "AskUserQuestion" });
+  b.up.recv({ type: "dialog", question: "Which plan?", multi: false, options: [{ n: 1, label: "Free" }] });
+  b.up.recv({ type: "dialog", question: "Allow this command?", multi: false, options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }] });
+  await tick();
+  assert.equal(b.ws.types().filter((t) => t === "dialog").length, 1);
+  assert.deepEqual(b.up.sent.at(-1), { type: "choose", n: 2 });
+  // A second real question in the same turn still gets through, on its own tool call.
+  b.up.recv({ type: "stream-tool", name: "AskUserQuestion" });
+  b.up.recv({ type: "dialog", question: "Which region?", multi: false, options: [{ n: 1, label: "EU" }] });
+  assert.equal(b.ws.last("dialog").question, "Which region?");
+});
+
+test("typed text answers an own-answer option only", () => {
+  const { admitted } = rig();
+  const { ws, up } = admitted();
+  up.recv({ type: "stream-tool", name: "AskUserQuestion" });
+  up.recv({ type: "dialog", question: "Which plan?", multi: false, options: [{ n: 1, label: "Free" }, { n: 2, label: "Type something." }] });
+  const shown = ws.last("dialog").options;
+  assert.deepEqual(shown.map((o: any) => !!o.text), [false, true]);
+  const before = up.sent.length;
+  ws.recv({ type: "answer", n: 1, text: "not an option that takes text" });
+  assert.equal(up.sent.length, before);
+  ws.recv({ type: "answer", n: 2, text: "  Enterprise  " });
+  assert.deepEqual(up.sent.at(-1), { type: "freetext", n: 2, text: "Enterprise" });
+});
