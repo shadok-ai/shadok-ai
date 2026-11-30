@@ -177,7 +177,7 @@ import {
   type Channel,
   type SessionTarget,
 } from "./channels.js";
-import { channelFolder, foldersForViewer, mergeFoldersPut, refileItems } from "./agent-folders.js";
+import { channelFolder, childSlot, foldersForViewer, mergeFoldersPut, refileItems } from "./agent-folders.js";
 import { deliverWithRetry } from "./reload.js";
 import {
   startTelegram,
@@ -13900,8 +13900,18 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // lead's ticket agents stay "yours"), and the cockpit group the client
           // creates it in. Both asserted once, at birth.
           let initialCreatedBy: string | undefined;
+          // A child is filed beside its parent (same group when groups are only
+          // an arrangement, same folder), or the column cannot draw it under its
+          // parent and it lands at the bottom of the list (`childSlot`).
+          let initialSlot: { group?: string; folder?: string } = {};
           if (!resumed) {
             const parentCh = parentAtStart ? loadChannels().find((c) => c.sessionId === parentAtStart) : undefined;
+            initialSlot = childSlot(
+              parentCh,
+              isolation.groupPatch.group,
+              DEPLOYMENT_MODE !== "multi-tenant",
+              loadFolders(),
+            );
             // An agent spawning WITHOUT a parent link still works for its own
             // creator — never for its principal name (`agent:<id>`).
             const ownCreator = me?.agent ? me.agent.createdBy ?? undefined : me?.name;
@@ -13909,7 +13919,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             // The group decides which shared factory skills this agent RUNS (a
             // skill runs wherever it is shared): the one the isolation policy
             // assigned, else the one the client created it in.
-            pendingCtx.set(id, { group: agentGroupId ?? requestedGroupId, createdBy: initialCreatedBy ?? null });
+            pendingCtx.set(id, { group: agentGroupId ?? requestedGroupId ?? initialSlot.group ?? null, createdBy: initialCreatedBy ?? null });
           }
           announceStep("claude");
           session = await createSession(
@@ -14024,6 +14034,9 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             // = commons, today's behaviour). A channel is never born with a
             // dangling group id: `spawnGroupFor` returns a real group or null.
             ...isolation.groupPatch,
+            // Beside its parent: written once, at birth — a later move by a
+            // person is theirs (both are left alone on a resume).
+            ...initialSlot,
             ...(initialCreatedBy ? { createdBy: initialCreatedBy } : {}),
           });
           pendingCtx.delete(id);

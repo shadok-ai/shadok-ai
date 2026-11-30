@@ -208,3 +208,39 @@ export function channelFolder(folders: readonly Folder[], folder: unknown, group
   const f = folders.find((x) => x.id === folder);
   return f && f.group === folderGroupKey(group) ? f.id : null;
 }
+
+/**
+ * Where an agent spawned by another one is filed: beside its parent. The column
+ * draws a child under its parent only when both sit in the same slot (same
+ * group, same folder — public/agent-family.js), so a child born at the root
+ * while its parent lives in a folder or a group lands at the bottom of the
+ * list, attached to nothing.
+ *
+ * - `isolatedGroup`: the group the isolation policy put the child in (multi-
+ *   tenant), or undefined when it decided none. That decision is security and
+ *   always wins.
+ * - `cosmeticGroups`: groups are only an arrangement (mono-tenant), so the
+ *   child may simply take its parent's group. Never in multi-tenant: a group
+ *   there is an OS user, and only the isolation policy picks it.
+ *
+ * The folder follows only when it is a folder of the child's own group
+ * (`channelFolder`) — a folder never shows outside its group.
+ */
+export function childSlot(
+  parent: { group?: string | null; folder?: string | null } | undefined,
+  isolatedGroup: string | null | undefined,
+  cosmeticGroups: boolean,
+  folders: readonly Folder[],
+): { group?: string; folder?: string } {
+  if (!parent) return {};
+  const out: { group?: string; folder?: string } = {};
+  let group: string | null = isolatedGroup ?? null;
+  if (isolatedGroup === undefined && cosmeticGroups) {
+    group = folderGroupKey(parent.group);
+    if (group) out.group = group;
+  }
+  if (folderGroupKey(parent.group) !== folderGroupKey(group)) return out;
+  const folder = channelFolder(folders, parent.folder, group);
+  if (folder) out.folder = folder;
+  return out;
+}
