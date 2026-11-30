@@ -4,6 +4,7 @@ import { type Folder, sanitizeFolders } from "./agent-folders.js";
 import os from "node:os";
 import path from "node:path";
 import { findWaChannel, type WaBinding } from "./wa-guests.js";
+import type { WebBinding } from "./web-guests.js";
 import { type DeliveredMark } from "./tg-replay.js";
 
 /** A Telegram chat/topic a channel is bound to (folded into the channel). */
@@ -40,6 +41,10 @@ export interface Channel {
    *  there would be read as a Telegram chat. Server-owned; written by the
    *  WhatsApp bridge only, from an inbound message (src/wa-guests.ts). */
   whatsapp?: WaBinding | null;
+  /** Present iff the session belongs to a website visitor who came through a
+   *  web widget — its own field, for the reason `whatsapp` has one.
+   *  Server-owned; written by the widget bridge only (src/web-guests.ts). */
+  web?: WebBinding | null;
   /** What the user WANTS: should this channel also live in Telegram?
    *  Distinct from `telegram` — without an explicit intent, "not mirrored yet"
    *  and "deliberately not mirrored" are indistinguishable, and the reconcile
@@ -118,6 +123,8 @@ export function isMirrored(c: Channel): boolean {
   // A WhatsApp guest's conversation is never published elsewhere — whatever a
   // tab asks (`mirror` is client-owned, so asking is all a tab can do).
   if (c.whatsapp) return false;
+  // Nor a website visitor's.
+  if (c.web) return false;
   return c.mirror ?? !!c.telegram;
 }
 
@@ -128,7 +135,7 @@ export function isMirrored(c: Channel): boolean {
  * only resume its own agents" — which broke any multi-step remote exchange
  * (the holder's first resume ran; the browser's next sync wiped the owner). Same
  * loss as `profile`/`parent` before they were listed here. */
-const SERVER_OWNED = ["cwd", "branch", "repo", "telegram", "whatsapp", "profile", "model", "effort", "parent", "home", "group", "createdByPeer", "spawnFp", "spawnAt", "spawnClaudeVer", "skills", "createdBy"] as const;
+const SERVER_OWNED = ["cwd", "branch", "repo", "telegram", "whatsapp", "web", "profile", "model", "effort", "parent", "home", "group", "createdByPeer", "spawnFp", "spawnAt", "spawnClaudeVer", "skills", "createdBy"] as const;
 
 /**
  * Pure: is this channel the environment's home base — pinned and never closable?
@@ -397,6 +404,9 @@ export function mergeChannels(
       // Same wall for the WhatsApp binding: a browser that planted one could
       // make the bridge send to a number that never wrote.
       delete born.whatsapp;
+      // And for the web binding: a planted one would hand a browser someone
+      // else's conversation name, i.e. their Unix user on the next resume.
+      delete born.web;
       result.push(born);
       continue;
     }
@@ -407,6 +417,7 @@ export function mergeChannels(
     if (prev.skills === undefined) delete merged.skills;
     if (prev.createdBy === undefined) delete merged.createdBy;
     if (prev.whatsapp === undefined) delete merged.whatsapp;
+    if (prev.web === undefined) delete merged.web;
     if (!("group" in c) && prev.group !== undefined) merged.group = prev.group;
     // Same for `folder`: a tab pushes it only when it filed the agent itself, so
     // one that had not seen a move made elsewhere cannot write the old one back.
@@ -421,8 +432,8 @@ export function mergeChannels(
   }
   for (const c of stored) {
     if (seen.has(c.sessionId)) continue;
-    // never erase live/Telegram/WhatsApp, nor a row the caller cannot even see
-    if (liveIds.has(c.sessionId) || c.telegram || c.whatsapp || !canSee(c)) result.push(c);
+    // never erase live/Telegram/WhatsApp/widget, nor a row the caller cannot even see
+    if (liveIds.has(c.sessionId) || c.telegram || c.whatsapp || c.web || !canSee(c)) result.push(c);
   }
   // The main channel — a GROUP's General topic (no threadId) — is always named
   // "general", server-authoritative so a stale client can't rename it. A DM

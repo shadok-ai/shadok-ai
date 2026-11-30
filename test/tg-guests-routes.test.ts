@@ -73,7 +73,9 @@ test("start: the guest decision is the pure plan, fed the proof and the config",
   // The setup is the one of the door this socket PROVED, read once and shared
   // with the admission ceiling below — a Telegram socket never spawns on the
   // WhatsApp door's profile, nor the reverse.
-  assert.match(START, /const doorSetup =\s*\n\s*msg\.guest === true\s*\n\s*\? isWhatsAppBridge\s*\n\s*\? waGuestSetupForCwd\(loadConfig\(\), process\.cwd\(\)\)\s*\n\s*: guestSetupForCwd\(loadConfig\(\), process\.cwd\(\)\)\s*\n\s*: GUEST_SETUP_OFF;/);
+  // A third door since the web widgets: the widget bridge is asked first, and
+  // the two bridges' choice below it is what it was.
+  assert.match(START, /const doorSetup =\s*\n\s*msg\.guest === true\s*\n\s*\? isWidgetBridge\s*\n\s*\? widgetAsDoor\(doorWidget\)\s*\n\s*: isWhatsAppBridge\s*\n\s*\? waGuestSetupForCwd\(loadConfig\(\), process\.cwd\(\)\)\s*\n\s*: guestSetupForCwd\(loadConfig\(\), process\.cwd\(\)\)\s*\n\s*: GUEST_SETUP_OFF;/);
   assert.match(START, /setup: doorSetup,/);
   assert.match(START, /if \(guestPlan\.kind === "refused"\) return fail\(guestPlan\.message, guestPlan\.code\)/);
 });
@@ -300,7 +302,7 @@ test("telegram: a guest's spawn says WHICH guest, and only then", () => {
 test("start: a guest lands in a directory of its own, or nowhere", () => {
   // ONE name per conversation, resolved once: the ceiling and the folder must
   // agree, or someone admitted under one name would be filed under another's.
-  assert.match(START, /guestDir = isWhatsAppBridge \? waGuestWorkDirName\(msg\.guestKey\) : guestWorkDirName\(msg\.guestKey\);/);
+  assert.match(START, /guestDir = isWidgetBridge\s*\n\s*\? webGuestWorkDirName\(msg\.guestKey\)\s*\n\s*: isWhatsAppBridge\s*\n\s*\? waGuestWorkDirName\(msg\.guestKey\)\s*\n\s*: guestWorkDirName\(msg\.guestKey\);/);
   // A silent fallback to the shared home is exactly the mixing this closes.
   assert.equal((START.match(/if \(!guestDir\) return fail\([^)]*"guest-key"\)/g) ?? []).length, 2);
   assert.match(START, /effectiveCwd = ensureGuestWorkDir\(agentStateHome\(earlyUser\), guestDir, earlyUser\)/);

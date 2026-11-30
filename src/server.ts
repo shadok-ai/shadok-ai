@@ -295,12 +295,16 @@ import {
 import { runPrivileged, TREE_OP_TIMEOUT_MS } from "./privileged.js";
 import { HOME_SKILLS_BASE, missingHomeSkillLinks, rewriteSkillsBase } from "./skill-paths.js";
 import { instanceKey } from "./paths.js";
+import { addressAdmitted, addressKey, webGuestWorkDirName } from "./web-guests.js";
 import {
   loadWidgets,
   publicWidget,
   saveWidgets,
   widgetDeleteFlow,
+  widgetAsDoor,
   widgetDoors,
+  widgetOpen,
+  widgetPerAddress,
   widgetSnippet,
   widgetWriteFlow,
   withWidgetJoined,
@@ -884,6 +888,11 @@ const TELEGRAM_BRIDGE_SECRET = randomBytes(32).toString("hex");
 // setup by which bridge a socket proved: a Telegram socket must never spawn on
 // the WhatsApp door's profile, nor the reverse.
 const WHATSAPP_BRIDGE_SECRET = randomBytes(32).toString("hex");
+// The web widget's bridge, on the same terms: per process, never sent anywhere
+// but our loopback WS (`x-shadok-widget-bridge`). One secret stands for every
+// widget, so WHICH widget a spawn belongs to travels in the `start` frame
+// (`guestWidget`) and is believed only from a socket that proved this.
+const WIDGET_BRIDGE_SECRET = randomBytes(32).toString("hex");
 /** Does a request present `secret` in header `name`? Constant time, length-guarded. */
 function presentsSecret(req: { headers: Record<string, unknown> }, name: string, secret: string): boolean {
   const raw = req.headers[name];
@@ -1447,6 +1456,22 @@ function admissionsOf(groupId: string): number[] {
  */
 function chargeAdmission(groupId: string): void {
   guestAdmissions.set(groupId, [...admissionsOf(groupId), Date.now()]);
+}
+
+/** New widget conversations per client address (`addressKey`), same window and
+ *  same pruning as the group's — and, like it, in memory: it restarts with the
+ *  server, which loosens the limit for an hour and never tightens it. */
+const widgetAddressAdmissions = new Map<string, number[]>();
+
+function widgetAdmissionsOf(address: string): number[] {
+  const kept = (widgetAddressAdmissions.get(address) ?? []).filter((t) => t > Date.now() - GUEST_RATE_WINDOW_MS);
+  if (kept.length) widgetAddressAdmissions.set(address, kept);
+  else widgetAddressAdmissions.delete(address);
+  return kept;
+}
+
+function chargeWidgetAddress(address: string): void {
+  widgetAddressAdmissions.set(address, [...widgetAdmissionsOf(address), Date.now()]);
 }
 
 /** A session's display name — the cockpit tab — falling back to a short id.
@@ -4805,7 +4830,7 @@ function vaultUnitOf(
  *  belongs to (`guestConversationKey` reads its own Telegram/WhatsApp binding),
  *  never a value a client sent. */
 function vaultUnitOfChannel(
-  chan: Pick<Channel, "group" | "telegram" | "whatsapp"> | null | undefined,
+  chan: Pick<Channel, "group" | "telegram" | "whatsapp" | "web"> | null | undefined,
 ): { ok: true; unit: string } | { ok: false; why: string } {
   return vaultUnitOf(chan?.group ?? null, guestConversationKey(chan));
 }
@@ -10385,6 +10410,12 @@ type ClientMessage =
        * spawn that needs it.
        */
       guestKey?: number | string;
+      /** Which web widget a guest spawn came through. Believed only from the
+       *  widget bridge's socket; selects among this instance's own records. */
+      guestWidget?: string;
+      /** The visitor's client address, for the per-address limit. Believed
+       *  only from the widget bridge, which holds the visitor's socket. */
+      guestAddress?: string;
       cwd?: string;
       resume?: string;
       continue?: boolean;
@@ -13268,6 +13299,8 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
   (ws as WebSocket & { __tgBridge?: boolean }).__tgBridge = isTelegramBridge;
   // The WhatsApp bridge, proved by its own secret (same compare).
   const isWhatsAppBridge = presentsSecret(req, "x-shadok-wa-bridge", WHATSAPP_BRIDGE_SECRET);
+  // The web widget's bridge, proved by its own secret (same compare).
+  const isWidgetBridge = presentsSecret(req, "x-shadok-widget-bridge", WIDGET_BRIDGE_SECRET);
   // Who a respawn asked from this socket is credited to in the secret audit
   // log. A function, not a value: `origin` is only known once `start` arrives.
   const wsBy = (): SpawnBy =>
@@ -13472,6 +13505,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
               systemDrive: isSystemDrive,
               telegramBridge: isTelegramBridge,
               whatsappBridge: isWhatsAppBridge,
+              widgetBridge: isWidgetBridge,
               agent: !!callerAgent,
               peer: !!callerPeer && !callerAgent,
               browser: fromBrowser,
@@ -13489,15 +13523,25 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // Two bridges, two doors: the setup is the one of the bridge this socket
           // PROVED (its secret), never one a frame names — a Telegram socket
           // never spawns on the WhatsApp door's profile, nor the reverse.
+          // The widget bridge is one socket for MANY doors, so it names the
+          // widget (`guestWidget`); that name selects among this instance's
+          // own records and nothing else. An unknown, disabled or deleted
+          // widget reads as a closed door, and the spawn is refused below.
+          const doorWidget =
+            msg.guest === true && isWidgetBridge
+              ? loadWidgets().find((w) => w.id === msg.guestWidget && widgetOpen(w)) ?? null
+              : null;
           const doorSetup =
             msg.guest === true
-              ? isWhatsAppBridge
-                ? waGuestSetupForCwd(loadConfig(), process.cwd())
-                : guestSetupForCwd(loadConfig(), process.cwd())
+              ? isWidgetBridge
+                ? widgetAsDoor(doorWidget)
+                : isWhatsAppBridge
+                  ? waGuestSetupForCwd(loadConfig(), process.cwd())
+                  : guestSetupForCwd(loadConfig(), process.cwd())
               : GUEST_SETUP_OFF;
           const guestPlan = guestSpawnPlan({
             marker: msg.guest,
-            fromBridge: isWhatsAppBridge || isTelegramBridge,
+            fromBridge: isWhatsAppBridge || isTelegramBridge || isWidgetBridge,
             resuming: !!msg.resume,
             setup: doorSetup,
           });
@@ -13525,12 +13569,35 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // admitted under one name would be filed under another's.
           let guestDir: string | null = null;
           if (guestSetup) {
-            guestDir = isWhatsAppBridge ? waGuestWorkDirName(msg.guestKey) : guestWorkDirName(msg.guestKey);
+            // A widget opens onto an EXTERNAL group or onto nothing. The record
+            // refuses any other nature when it is written; this is the same
+            // rule where it is acted on, because a public web page in front of
+            // a group with ONE Unix user for every stranger is the leak the
+            // external nature exists to prevent.
+            if (isWidgetBridge && loadGroups().find((g) => g.id === guestSetup.group)?.nature !== "external")
+              return fail("a web widget needs an external group", "guest-isolation");
+            guestDir = isWidgetBridge
+              ? webGuestWorkDirName(msg.guestKey)
+              : isWhatsAppBridge
+                ? waGuestWorkDirName(msg.guestKey)
+                : guestWorkDirName(msg.guestKey);
             // No usable id → REFUSE, never fall back to the shared home: a
             // silent fallback is exactly the mixing this closes, and it would
             // come back the day a caller forgets the field (invariant 24).
             if (!guestDir) return fail("a guest's agent needs the person it belongs to", "guest-key");
             if (freshSpawn) {
+              // One address, a few NEW conversations an hour (widgets only: a
+              // phone number costs something, a web visit costs nothing). The
+              // address is the bridge's to state — it holds the visitor's socket —
+              // and a returning conversation is never charged.
+              const widgetAddress =
+                doorWidget && !liveGuestKeys(loadChannels(), guestSetup.group).has(guestDir)
+                  ? addressKey(typeof msg.guestAddress === "string" && msg.guestAddress ? msg.guestAddress : "unknown")
+                  : null;
+              if (doorWidget && widgetAddress && !addressAdmitted(widgetAdmissionsOf(widgetAddress), widgetPerAddress(doorWidget), Date.now())) {
+                console.log(`guests: ${guestDir} not admitted to ${guestSetup.group} — rate: ${widgetAddress} has opened its ${widgetPerAddress(doorWidget)} conversations for this hour`);
+                return fail("too many new conversations from this address", GUEST_FULL_CODE);
+              }
               const verdict = guestAdmitVerdict({
                 limits: guestLimitsOf(doorSetup),
                 live: liveGuestKeys(loadChannels(), guestSetup.group),
@@ -13545,6 +13612,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
                 return fail(verdict.message, GUEST_FULL_CODE);
               }
               if (!verdict.returning) chargeAdmission(guestSetup.group);
+              if (!verdict.returning && widgetAddress) chargeWidgetAddress(widgetAddress);
             }
             // An EXTERNAL door's wall: ONE Unix user per conversation, minted
             // here — at ADMISSION — and never at the agent's spawn… which is
@@ -13962,7 +14030,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // account on the instance.
           if (guestSetup && agentGroupId !== guestSetup.group) {
             console.log(
-              `${isWhatsAppBridge ? "whatsapp" : "telegram"}: guest spawn refused — resolved group ${agentGroupId ?? "none"} is not the configured ${guestSetup.group}`,
+              `${isWidgetBridge ? "widget" : isWhatsAppBridge ? "whatsapp" : "telegram"}: guest spawn refused — resolved group ${agentGroupId ?? "none"} is not the configured ${guestSetup.group}`,
             );
             return fail(
               "the configured guest group is not usable from here — a guest's agent must never land anywhere else",
@@ -14149,6 +14217,9 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // bridge is not where a guarantee should live.
           if (origin === "whatsapp" && isSlashCommand(text))
             return fail("commands are not accepted from WhatsApp", "command-refused");
+          // A website visitor is a stranger on the same terms.
+          if (origin === "widget" && isSlashCommand(text))
+            return fail("commands are not accepted from a web widget", "command-refused");
           // The Telegram bridge is trusted to name its sender — it knows it. A
           // browser is not: for a web client the SESSION decides, and whatever
           // `from` the frame carried is discarded. An agent is not trusted
@@ -14182,7 +14253,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // What a person TYPED says which language to expect of their next
           // voice clip. Never a transcription: one made in the wrong language
           // would vote for its own mistake.
-          if ((origin === "web" || origin === "telegram" || origin === "whatsapp") && msg.voice !== true) {
+          if ((origin === "web" || origin === "telegram" || origin === "whatsapp" || origin === "widget") && msg.voice !== true) {
             typedLanguages.note(session.id, text);
           }
           session.cronTurn = origin === "cron" && isCronPrompt(text);
@@ -14235,7 +14306,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             const command = isSlashCommand(text);
             if (
               !command &&
-              (origin === "web" || origin === "telegram" || origin === "whatsapp" || origin === "cli" || origin === "agent" || origin === "peer")
+              (origin === "web" || origin === "telegram" || origin === "whatsapp" || origin === "cli" || origin === "agent" || origin === "peer" || origin === "widget")
             ) {
               // A transcribed voice note says so IN the platform field rather than
               // through a different `origin`: the gate just above matches the origin

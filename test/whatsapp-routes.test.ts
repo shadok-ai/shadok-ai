@@ -106,10 +106,10 @@ test("a guest spawn reads the setup of the bridge the socket PROVED, and names t
   // a WhatsApp socket never spawns on the Telegram door's profile, nor the
   // reverse, and the ceiling is the same door's.
   assert.match(SRC, /\? waGuestSetupForCwd\(loadConfig\(\), process\.cwd\(\)\)\s*\n\s*: guestSetupForCwd\(loadConfig\(\), process\.cwd\(\)\)/);
-  assert.match(SRC, /fromBridge: isWhatsAppBridge \|\| isTelegramBridge,\s*\n\s*resuming: !!msg\.resume,\s*\n\s*setup: doorSetup,/);
+  assert.match(SRC, /fromBridge: isWhatsAppBridge \|\| isTelegramBridge \|\| isWidgetBridge,\s*\n\s*resuming: !!msg\.resume,\s*\n\s*setup: doorSetup,/);
   assert.match(
     SRC,
-    /guestDir = isWhatsAppBridge \? waGuestWorkDirName\(msg\.guestKey\) : guestWorkDirName\(msg\.guestKey\);\s*\n[^\n]*\n[^\n]*\n[^\n]*\n\s*if \(!guestDir\) return fail\([^)]*"guest-key"\)/,
+    /\? waGuestWorkDirName\(msg\.guestKey\)\s*\n\s*: guestWorkDirName\(msg\.guestKey\);\s*\n[^\n]*\n[^\n]*\n[^\n]*\n\s*if \(!guestDir\) return fail\([^)]*"guest-key"\)/,
   );
 });
 
