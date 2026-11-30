@@ -1,6 +1,7 @@
 import { type GuestSetup, guestWorkDirName } from "./tg-guests.js";
 import { waGuestWorkDirName } from "./wa-guests.js";
 import { webGuestWorkDirName } from "./web-guests.js";
+import { isAgentConversation } from "./isolation-unit.js";
 
 /**
  * The admission ceiling of an open door: how many strangers it holds at once,
@@ -100,6 +101,10 @@ export function requestedLimits(b: Record<string, unknown>): Partial<GuestLimits
 /**
  * The conversation a channel belongs to, named the way its directory is
  * (`tg-<id>` / `wa-<digits>` / `web-<visitor>`), or null when the channel is not a guest's.
+ * An agent spawned INTO an external group (not through a door) carries its own
+ * (`ag-<session id>`, `Channel.conversation`), and it is read FIRST: it is the
+ * only binding such a row has, and every per-conversation store — the Unix
+ * user, the HOME, the vault slice, the media directory — keys on this answer.
  *
  * That name is the key the whole ceiling counts on, and it is REUSED rather
  * than invented: it is already what makes a person come back to their own
@@ -122,9 +127,11 @@ export function guestConversationKey(
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { id: string } | null;
     web?: { visitor: string } | null;
+    conversation?: string | null;
   } | null | undefined,
 ): string | null {
   if (!c) return null;
+  if (isAgentConversation(c.conversation)) return c.conversation;
   if (c.whatsapp) return waGuestWorkDirName(c.whatsapp.id);
   if (c.web) return webGuestWorkDirName(c.web.visitor);
   const t = c.telegram;
@@ -154,12 +161,17 @@ export function liveGuestKeys(
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { id: string } | null;
     web?: { visitor: string } | null;
+    conversation?: string | null;
   }[],
   groupId: string,
 ): Set<string> {
   const keys = new Set<string>();
   for (const c of list) {
     if (c.group !== groupId) continue;
+    // An agent a member spawned into the group is not a stranger the door let
+    // in: the ceiling bounds the door, and must not shrink because the
+    // operator is testing it.
+    if (isAgentConversation(c.conversation)) continue;
     const k = guestConversationKey(c);
     if (k) keys.add(k);
   }

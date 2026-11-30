@@ -152,7 +152,7 @@ export function parseArgs(argv) {
     if (a === "--worktree" || a === "--continue" || a === "--readonly" || a === "--force" || a === "--dry-run") flags[a.slice(2)] = true;
     else if (
       a === "--cwd" || a === "--resume" || a === "--timeout" || a === "--profile" || a === "--parent" ||
-      a === "--name" || a === "--peer" || a === "--peer-url" || a === "--peer-token" || a === "--idle"
+      a === "--name" || a === "--peer" || a === "--peer-url" || a === "--peer-token" || a === "--idle" || a === "--group"
     ) flags[a.slice(2)] = rest[++i];
     // Repeatable: a Skill Factory skill the new agent is born with, `name` or `name@N`.
     else if (a === "--skill") (flags.skill ||= []).push(rest[++i]);
@@ -384,6 +384,11 @@ export function buildStartMsg(flags, env = process.env) {
   // later resume never overwrites a rename made in the cockpit. Omitted → the
   // cockpit derives a default from the profile/directory.
   if (flags.name) startMsg.name = flags.name;
+  // The group (its id) to be born in. The server honours it only when the
+  // caller can see that group, and otherwise files the agent in the caller's
+  // own — `list` says where each agent landed. In an EXTERNAL group the agent
+  // gets a conversation of its own, walled off like a guest's.
+  if (flags.group) startMsg.group = flags.group;
   // A factory skill is not given to an agent: every agent its sharing covers
   // runs it. The flag is still parsed so an old command line does not fail.
   if (flags.skill?.length)

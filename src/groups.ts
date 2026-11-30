@@ -401,6 +401,28 @@ export function spawnGroupFor(viewer: Viewer | null, groups: readonly Group[]): 
 }
 
 /**
+ * The external group a NEW, non-door spawn asked to be born into, when the
+ * caller may put an agent there — or null, and the spawn resolves as before.
+ *
+ * Same visibility rule as any requested group (`canSeeGroup`: a member, or a
+ * peer invited into it), so nobody plants an agent among strangers they cannot
+ * see. What changes is only that such a spawn now gets a conversation of its
+ * own (`agentConversationName`) instead of being moved, without a word, into
+ * the creator's own group: an external group used to be "not a target" for
+ * anything but its door, because a spawn without a conversation has nothing to
+ * run as there (`unitFor`).
+ */
+export function externalSpawnGroup(
+  viewer: Viewer | null,
+  groups: readonly Group[],
+  requestedGroupId: string | null,
+): Group | null {
+  if (!requestedGroupId) return null;
+  const g = groups.find((x) => x.id === requestedGroupId);
+  return g && g.nature === "external" && canSeeGroup(g, viewer) ? g : null;
+}
+
+/**
  * The group a NEW agent is born into when the caller MAY name a target.
  *
  * Three sources, in order:
@@ -422,11 +444,12 @@ export function spawnGroupForRequest(
   requestedGroupId: string | null,
   parentGroupId?: string | null,
   /**
-   * This spawn IS the door admitting a guest (`guestSpawnPlan`), proven by the
-   * bridge's own secret. Only such a spawn may land in an EXTERNAL group: that
+   * This spawn carries a CONVERSATION of its own: the door admitting a guest
+   * (`guestSpawnPlan`, proven by the bridge's own secret), or an agent spawned
+   * into an external group by someone who can see it (`externalSpawnGroup`,
+   * which mints it one). Only such a spawn may land in an EXTERNAL group: that
    * group holds conversations, and a conversation is the only thing in it that
-   * has an isolation unit to run as. Absent — any other caller — an external
-   * group is not a target at all, however visible it is to them.
+   * has an isolation unit to run as. Absent, an external group is not a target.
    */
   guest?: boolean,
 ): Group | null {

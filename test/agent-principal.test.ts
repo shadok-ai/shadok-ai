@@ -282,3 +282,25 @@ test("a guest principal becomes a viewer boxed to its own session", () => {
   const q = resolveAgentPrincipal("s-guest", [{ sessionId: "s-guest", group: "door" }], () => null);
   assert.equal(viewerFor(agentAccount(q))?.onlySession, undefined);
 });
+
+test("an agent spawned into an external group is boxed like a guest", () => {
+  const conv = "ag-0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f";
+  assert.equal(guestConversationOf({ conversation: conv }, null), `ag:${conv}`);
+  assert.equal(guestConversationOf({ conversation: "not-ours" }, null), null);
+  const p = resolveAgentPrincipal("0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f", [{ sessionId: "0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f", group: "door", conversation: conv }], () => null);
+  assert.equal(p.guest, `ag:${conv}`);
+});
+
+test("a website visitor's agent is a guest's: boxed to its own conversation, whoever owns the Telegram DM", () => {
+  const web = { widget: "wg_" + "a".repeat(24), visitor: "1".repeat(32) };
+  assert.equal(guestConversationOf({ web }, null), `web:${web.widget}:${web.visitor}`);
+  assert.equal(guestConversationOf({ web }, 777), `web:${web.widget}:${web.visitor}`);
+  // Two visitors of one widget are two conversations; one visitor id under two
+  // widgets is two as well.
+  assert.notEqual(guestConversationOf({ web }, null), guestConversationOf({ web: { ...web, visitor: "2".repeat(32) } }, null));
+  assert.notEqual(guestConversationOf({ web }, null), guestConversationOf({ web: { ...web, widget: "wg_" + "b".repeat(24) } }, null));
+  // The transport prefix keeps it apart from the other doors' identities.
+  assert.notEqual(guestConversationOf({ web }, null), guestConversationOf({ whatsapp: { account: web.widget, id: web.visitor } }, null));
+  // No binding, no box.
+  assert.equal(guestConversationOf({ web: null }, null), null);
+});

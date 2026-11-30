@@ -17,6 +17,7 @@
  */
 
 import type { Role } from "./accounts.js";
+import { isAgentConversation } from "./isolation-unit.js";
 
 /** Who an agent is, as far as authorization goes. */
 export interface AgentPrincipal {
@@ -78,6 +79,8 @@ export function agentAccountName(sessionId: string): string {
  * door's configuration: an admin who re-points a door at another group must not
  * silently un-box the conversations that are already running.
  *
+ *  - a web binding (a website visitor, through a widget) is always a guest's,
+ *    for the reason a WhatsApp one is.
  *  - a WhatsApp binding is always a guest's. That transport has no owner and no
  *    operator side: "every DM is a guest's, including the admin's own".
  *  - a Telegram binding is a guest's when it is a DM (`threadId` absent and a
@@ -85,6 +88,9 @@ export function agentAccountName(sessionId: string): string {
  *    the DM owner. `dmOwner` unknown means every DM is a guest's, which is the
  *    fail-closed direction: boxing the owner's own agent costs it the sight of
  *    its siblings, while un-boxing a stranger's costs the instance a wall.
+ *  - an agent spawned INTO an external group (`Channel.conversation`) is boxed
+ *    like a guest: it is a member of the strangers' group, and without the box
+ *    that membership would show it every other conversation there.
  *  - anything else — a board topic, a group chat, a plain web agent — is not a
  *    guest's and is not boxed.
  *
@@ -96,11 +102,18 @@ export function guestConversationOf(
   ch: {
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { account: string; id: string } | null;
+    web?: { widget: string; visitor: string } | null;
+    conversation?: string | null;
   } | null | undefined,
   dmOwner: number | null,
 ): string | null {
   if (!ch) return null;
+  if (isAgentConversation(ch.conversation)) return `ag:${ch.conversation}`;
   if (ch.whatsapp) return `wa:${ch.whatsapp.account}:${ch.whatsapp.id}`;
+  // A web binding is always a guest's, like a WhatsApp one: the widget has no
+  // owner and no operator side. Any binding at all boxes — a malformed one
+  // included, since un-boxing a stranger is the direction that costs a wall.
+  if (ch.web) return `web:${ch.web.widget}:${ch.web.visitor}`;
   const tg = ch.telegram;
   if (!tg || tg.threadId != null || !(tg.chatId > 0)) return null;
   return dmOwner !== null && tg.chatId === dmOwner ? null : `tg:${tg.chatId}`;
@@ -128,6 +141,7 @@ export function resolveAgentPrincipal(
     createdByPeer?: string;
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { account: string; id: string } | null;
+    conversation?: string | null;
   }[],
   peerScope: (name: string) => "admin" | "member" | "restricted" | null,
   liveProfile?: string | null,

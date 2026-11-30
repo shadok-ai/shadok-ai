@@ -102,7 +102,7 @@ import {
   liveGuestKeys,
   requestedLimits,
 } from "./guest-admit.js";
-import { conversationUnit, unitConversation, unitFor, unitGroup } from "./isolation-unit.js";
+import { agentConversationName, conversationUnit, unitConversation, unitFor, unitGroup } from "./isolation-unit.js";
 import {
   conversationHeld,
   externalUserRow,
@@ -233,6 +233,7 @@ import {
   membershipVerdict,
   canSeeSession,
   spawnGroupFor,
+  externalSpawnGroup,
   listableGroups,
   visibleChannels,
   secretOwnGroupIds,
@@ -3088,12 +3089,20 @@ app.get("/live", (req, res) => {
     if (!g) return false; // unresolvable → fail closed
     return canSeeGroup(g, viewer);
   };
-  type LiveRow = { id: string; cwd: string; branch: string | null; busy: boolean; clients: number; idleSec: number; lastPrompt?: string; running?: false };
+  // The group each agent landed in, so a caller can SEE where a spawn went
+  // instead of inferring it from the Unix user it runs as. Only rows that
+  // passed `visible` get one, i.e. groups the caller may see anyway.
+  const groupOf = (id: string): { group: string | null; groupName: string | null } => {
+    const gid = chans.find((c) => c.sessionId === id)?.group ?? null;
+    return { group: gid, groupName: gid ? groups.find((g) => g.id === gid)?.name ?? null : null };
+  };
+  type LiveRow = { id: string; cwd: string; branch: string | null; group: string | null; groupName: string | null; busy: boolean; clients: number; idleSec: number; lastPrompt?: string; running?: false };
   const running: LiveRow[] = [...sessions.values()]
     .filter((s) => !s.pilot.hasExited && visible(s.id))
     .map((s) => ({
       id: s.id,
       cwd: s.cwd,
+      ...groupOf(s.id),
       branch: s.worktree?.branch ?? null,
       busy: s.busy,
       clients: s.clients.size,
@@ -3112,7 +3121,7 @@ app.get("/live", (req, res) => {
     const live = new Set(running.map((r) => r.id));
     for (const c of chans) {
       if (live.has(c.sessionId) || !ownedByPeer(c, box)) continue;
-      running.push({ id: c.sessionId, cwd: c.cwd, branch: c.branch ?? null, busy: false, clients: 0, idleSec: -1, running: false });
+      running.push({ id: c.sessionId, cwd: c.cwd, branch: c.branch ?? null, ...groupOf(c.sessionId), busy: false, clients: 0, idleSec: -1, running: false });
     }
   }
   res.json(running);
@@ -6561,7 +6570,11 @@ function externalDoorProfiles(): string[] {
   const cwd = process.cwd();
   const groups = loadGroups();
   const out: string[] = [];
-  for (const setup of [guestSetupForCwd(cfg, cwd), waGuestSetupForCwd(cfg, cwd)]) {
+  // Every kind of door, the web widgets included (an instance holds several).
+  // A widget that is switched off counts like a bridge's closed door does: its
+  // profile is one switch away from every stranger. A deleted one is no door.
+  const widgets = widgetDoors(loadWidgets().filter((w) => w.deleted === undefined));
+  for (const setup of [guestSetupForCwd(cfg, cwd), waGuestSetupForCwd(cfg, cwd), ...widgets]) {
     const profile = setup.profile?.trim();
     if (!profile) continue;
     if (groups.find((x) => x.id === setup.group)?.nature === "external") out.push(profile);
@@ -13918,6 +13931,45 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           const parentGroupId = callerAgent
             ? loadChannels().find((c) => c.sessionId === callerAgent.id)?.group ?? null
             : null;
+          // An agent spawned INTO an external group by someone who can see it
+          // (a member, a peer invited into it) — not admitted through its door.
+          // Such a group isolates per conversation, so the agent gets one of
+          // its own, named after the session id the server just minted, and is
+          // then walled, boxed and provisioned exactly like a stranger's
+          // (`agentConversationName`). It used to have no conversation, hence
+          // nothing to run as, and the request fell back without a word to the
+          // creator's own group: the caller believed it was among the guests.
+          let agentConv: string | null = null;
+          if (!resumed && !guestSetup && DEPLOYMENT_MODE === "multi-tenant") {
+            const extTarget = externalSpawnGroup(
+              viewerFor(me),
+              loadGroups(),
+              typeof msg.group === "string" && msg.group.trim() ? msg.group.trim() : null,
+            );
+            if (extTarget) {
+              agentConv = agentConversationName(id);
+              if (!agentConv) return fail("an agent of an external group needs a session id of its own", "guest-isolation");
+              // Sign-in first, BEFORE a Unix user is minted: the account is
+              // named after this one-off session id, so a refusal after the
+              // `useradd` would leave it behind, and a retry loop would pile
+              // them up. The name is pure (`osUserOf`); nothing exists yet.
+              const planned = osUserOf(extTarget, agentConv);
+              if (planned.ok && planned.user) {
+                const early = await connectRefusal(planned.user);
+                if (early) return fail(early.message, early.code, early.user);
+              }
+              // The same total refusal as the door's: no account, no agent —
+              // never the group's user, never the commons.
+              const minted = await ensureExternalUser(extTarget, agentConv);
+              if (!minted.ok) {
+                console.log(`start: ${id.slice(0, 8)} refused in external group ${extTarget.id} — ${minted.why}`);
+                return fail(minted.why, "guest-isolation");
+              }
+            }
+          }
+          // The conversation this NEW agent runs as, whoever opened it.
+          const spawnConv = guestDir ?? agentConv;
+
           if (!resumed) {
             const earlyIso = resolveSpawnIsolation({
               mode: DEPLOYMENT_MODE,
@@ -13928,8 +13980,8 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
               requestedGroupId:
                 guestGroupId ?? (typeof msg.group === "string" && msg.group.trim() ? msg.group.trim() : null),
               parentGroupId,
-              conversation: guestDir,
-              guest: !!guestSetup,
+              conversation: spawnConv,
+              guest: !!spawnConv,
             });
             // The same refusal as below, one step earlier: this resolution is
             // what picks the HOME the working directory is created in, so a
@@ -13956,12 +14008,16 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
               // never name the same person differently.
               if (!guestDir) return fail("a guest's agent needs the person it belongs to", "guest-key");
               effectiveCwd = ensureGuestWorkDir(agentStateHome(earlyUser), guestDir, earlyUser);
+            } else if (agentConv) {
+              // Where a guest of that group would work: its conversation's own
+              // home, never a checkout of the operator's repository.
+              effectiveCwd = ensureGuestWorkDir(agentStateHome(earlyUser), agentConv, earlyUser);
             }
             const early = await connectRefusal(earlyUser);
             if (early) return fail(early.message, early.code, early.user);
           }
           announceStep("workspace");
-          if (msg.worktree && !resumed && !guestSetup && isGitRepo(cwd)) {
+          if (msg.worktree && !resumed && !spawnConv && isGitRepo(cwd)) {
             try {
               // Create the checkout under the DROP USER's own home (not the
               // server's `/root`, which that user cannot traverse) and hand it to
@@ -14173,9 +14229,10 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             // A fresh guest spawn knows it from the frame (`guestDir`); a
             // RESUME reads it off the stored row's own binding, which is the
             // registry's answer and never the caller's (invariant 1).
-            conversation: guestDir ?? guestConversationKey(storedRow),
-            // Only the door's own guest spawn may land in an external group.
-            guest: !!guestSetup,
+            conversation: spawnConv ?? guestConversationKey(storedRow),
+            // Only a spawn carrying a conversation — the door's guest, or an
+            // agent-made one — may land in an external group.
+            guest: !!spawnConv,
           });
           if (isolation.refusal) {
             console.log(`start: isolation refused for ${id.slice(0, 8)} — ${isolation.refusal}`);
@@ -14198,6 +14255,12 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
               "the configured guest group is not usable from here — a guest's agent must never land anywhere else",
               "guest-group",
             );
+          }
+          // The same assertion for an agent-made conversation: it was minted for
+          // the requested external group, and its Unix user exists only there.
+          if (agentConv && agentGroupId !== (typeof msg.group === "string" ? msg.group.trim() : null)) {
+            console.log(`start: ${id.slice(0, 8)} refused — resolved group ${agentGroupId ?? "none"} is not the external group it was minted for`);
+            return fail("the external group is not usable from here", "guest-group");
           }
           // T15 carry: a COMMONS agent (no dedicated group user) must not run as
           // root post-migration — drop it to the non-root `main` once migration
@@ -14247,7 +14310,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             // The conversation this agent belongs to, when its group isolates
             // per conversation: what its media directory follows (and, when
             // that lands, its vault slice).
-            guestDir ?? guestConversationKey(storedRow),
+            spawnConv ?? guestConversationKey(storedRow),
           );
           // One Live per agent (shared-ledger [5d8d]). We only reach here when
           // there was no live session to attach to — but `existing` may be a
@@ -14355,6 +14418,11 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             // person is theirs (both are left alone on a resume).
             ...initialSlot,
             ...(initialCreatedBy ? { createdBy: initialCreatedBy } : {}),
+            // The agent-made conversation, written in the same upsert as its
+            // group: every later resume reads its Unix user back from it
+            // (`guestConversationKey`), and a row with the group but not the
+            // conversation would be refused there.
+            ...(agentConv ? { conversation: agentConv } : {}),
           });
           pendingCtx.delete(id);
           send({ type: "tokens", tokens: tokenTotals(session) });

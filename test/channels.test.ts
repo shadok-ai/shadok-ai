@@ -557,3 +557,15 @@ test("findWhatsAppChannel: by account and person", () => {
   assert.equal(findWhatsAppChannel([WA_ROW], "33600000000@s.whatsapp.net", { lid: "100000000000001@lid", pn: null })?.sessionId, "wa1");
   assert.equal(findWhatsAppChannel([WA_ROW], "33699999999@s.whatsapp.net", { lid: "100000000000001@lid", pn: null }), undefined);
 });
+
+test("an agent-made conversation is server-owned: never planted, never changed, never erased by a client", () => {
+  const conv = "ag-0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f";
+  // A planted name would be a Unix user on the next resume.
+  const born = mergeChannels([], [{ sessionId: "n", cwd: "/r", conversation: conv }], new Set());
+  assert.equal(born[0].conversation, undefined);
+  const stored = [{ sessionId: "a", cwd: "/r", group: "door", conversation: conv }];
+  assert.equal(mergeChannels(stored, [{ sessionId: "a", cwd: "/r", conversation: "ag-other" }], new Set())[0].conversation, conv);
+  assert.equal(mergeChannels(stored, [{ sessionId: "a", cwd: "/r" }], new Set())[0].conversation, conv);
+  // And it never reaches a Telegram board, whatever a tab asks.
+  assert.equal(isMirrored({ sessionId: "a", cwd: "/r", conversation: conv, mirror: true }), false);
+});

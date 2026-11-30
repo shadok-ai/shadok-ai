@@ -3002,7 +3002,14 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
     deleting an agent "is not meant to erase someone" — true of a guest in an
     ordinary group (`guestWorkDirName`), and wrong here: an operator who deletes
     a stranger's agent and sees the next one come back with the same files has
-    been shown a wall with a door in it. An agent merely put to sleep is not
+    been shown a wall with a door in it.
+    **A conversation is not only what a door opens.** An agent spawned INTO an
+    external group by someone who can see it gets one minted for it
+    (`ag-<session id>`, `Channel.conversation`), because the alternative was
+    worse than a refusal: the request was honoured nowhere and fell back, in
+    silence, to the creator's own group. The minted name feeds the same
+    `guestConversationKey` every store reads, so it gets the whole wall (user,
+    HOME, slice, box, erasure) or nothing — never a partial one. An agent merely put to sleep is not
     deleted (its channel row stays), so a returning person still finds their
     home; only the explicit close erases.
     Four things in that erasure were measured rather than assumed, and each

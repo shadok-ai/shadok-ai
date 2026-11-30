@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  agentConversationName,
   conversationUnit,
+  isAgentConversation,
   groupUnit,
   osUserForUnit,
   unitConversation,
@@ -83,4 +85,15 @@ test("a conversation's unit can never be read as a group id", () => {
   const u = conversationUnit("door", "wa-1");
   assert.ok(u.includes("/"));
   assert.notEqual(unitGroup(u), u);
+});
+
+test("an agent-made conversation is named after the session id the server minted", () => {
+  assert.equal(agentConversationName("0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f"), "ag-0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f");
+  assert.ok(isAgentConversation("ag-0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f"));
+  // Anything that is not a fresh UUID is no name: it ends up in a path and a
+  // Unix account, so it is never built from what a caller typed.
+  for (const bad of ["", "../etc", "s1", "0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f/x", "0F3C2A1E-7B4D-4C8A-9E21-5A6B7C8D9E0F"]) assert.equal(agentConversationName(bad), null, bad);
+  for (const bad of ["0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f", "tg-42", "ag-", "ag-../x", null, 7]) assert.equal(isAgentConversation(bad), false, String(bad));
+  // A door's names never collide with it.
+  assert.equal(isAgentConversation("wa-33612345678"), false);
 });
