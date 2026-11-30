@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { GUEST_FULL_CODE } from "./guest-admit.js";
+import { GUEST_FULL_CODE, GUEST_INIT_CODE } from "./guest-admit.js";
 import { type GuestNotice, type GuestSetup, guestNotice, guestsOpen } from "./tg-guests.js";
 import { attachmentPrompt, makeSendQueue, makeTyping, promptEchoLabel, shouldPreempt, type PromptItem } from "./telegram.js";
 import { bareJid, findWaChannel, inboundVerdict, replyAllowed, sendAllowed, senderKey, waReattachList, type WaBinding, type WaInbound } from "./wa-guests.js";
@@ -729,6 +729,10 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
             // (`replyAllowed`), still never writing first, and still only the
             // bridge's own fixed words.
             if (m.code === GUEST_FULL_CODE) noticeTo(b.to, "door-full");
+            // …and a second: the group's first-run script failed. Nothing of
+            // theirs was kept, and "send that again" is true here — the next
+            // message starts the conversation over (`GUEST_INIT_CODE`).
+            if (m.code === GUEST_INIT_CODE) noticeTo(b.to, "error");
             b.closing = true;
             try {
               ws.close();

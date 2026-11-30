@@ -1151,6 +1151,37 @@ conversation, the same trust the site already has over what they type there.
 Needs the multi-tenant deployment (External groups do), and HTTPS on the sites
 that embed it.
 
+### First-run script (optional): prepare a guest's account before its agent starts
+
+An **External** group can carry a shell script that runs once for each new
+conversation — a new WhatsApp number, Telegram user or site visitor — before
+that person's agent is started. Use it for whatever the agent should find in
+place: a folder layout, a file fetched from another service, an account
+reserved for this person. The agent's first turn is then only its answer.
+
+Write it in the External group's settings (*First-run script*). It runs with
+`sh`, as that conversation's own Unix user, in its own folder, with the secrets
+of the door's profile, and it is given:
+
+| Variable | Value |
+|---|---|
+| `SHADOK_GUEST_KEY` | the conversation: `wa-<number>`, `tg-<id>`, `web-<visitor>` |
+| `SHADOK_GUEST_DOOR` | `whatsapp`, `telegram`, `widget`, or `agent` |
+| `SHADOK_GUEST_DIR` | the conversation's folder (also the working directory) |
+| `SHADOK_GROUP_ID` | the group |
+
+- The person's first message waits for it: 60 seconds at most.
+- **A non-zero exit or a timeout means no agent is started.** The account is
+  erased, the person is asked to write again, and the script runs again at
+  their next message. The panel shows the last run and why it failed; the
+  server log has a `guests: first-run script FAILED` line.
+- It applies to **new** conversations only. People already talking when you
+  add or change the script are not affected.
+- An agent you start yourself in the group runs it too (door `agent`) — the
+  way to try a script without a phone.
+- What the script reserves in another service is not released when the
+  conversation is erased.
+
 ### Running in Docker
 
 > Putting one instance online for someone else, on its own machine, behind a

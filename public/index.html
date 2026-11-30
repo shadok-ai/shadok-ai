@@ -1308,6 +1308,10 @@
   #groupPanelBody .gp-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
   #groupPanelBody .gp-row span { flex: 1; }
   /* Avatar toggle grid: one tile per person (create-group picker + group panel). */
+  #gpInit { margin-top: 18px; border-top: 1px solid var(--border, #333); padding-top: 12px; }
+  #gpInit h4 { margin: 0 0 6px; font-size: 13px; }
+  #gpInit textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 16px; }
+  #gpInit .widget-bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
   #gpWidgets { margin-top: 18px; border-top: 1px solid var(--border, #333); padding-top: 12px; }
   #gpWidgets h4 { margin: 0 0 6px; font-size: 13px; }
   #gpWidgets .widget-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
@@ -2983,7 +2987,7 @@
   #secAuditList .sa-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
   #secAuditList .sa-action { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; opacity: .8;
     border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
-  #secAuditList .sa-action.injected, #secAuditList .sa-action.cron-check { color: #e9a23b; }
+  #secAuditList .sa-action.injected, #secAuditList .sa-action.cron-check, #secAuditList .sa-action.guest-init { color: #e9a23b; }
   #secAuditList .sa-action.deleted, #secAuditList .sa-action.detached { opacity: .55; }
   #secAuditList .sa-meta { color: var(--text-dim); font-size: 10px; margin-top: 2px; }
   #ledgerTools .ldg-row { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -14940,6 +14944,77 @@
     return (me && me.name) || null;
   }
   /**
+   * The first-run script of an External group: a shell script run once for
+   * each NEW conversation, as that conversation's own Unix user, before its
+   * agent exists. Admin-only — a member gets a 403 from `/groups/init` and the
+   * section simply does not appear.
+   */
+  async function renderGroupInit(body, g) {
+    let data = null;
+    try {
+      const r = await fetch("/groups/init?group=" + encodeURIComponent(g.id));
+      if (!r.ok) return;
+      data = await r.json();
+    } catch { return; }
+    const box = document.createElement("div");
+    box.id = "gpInit";
+    body.append(box);
+    const el = (tag, props, ...kids) => {
+      const n = Object.assign(document.createElement(tag), props || {});
+      n.append(...kids);
+      return n;
+    };
+    const lastRunLine = (last) => {
+      if (!last) return "It has not run yet.";
+      const when = new Date(last.at).toLocaleString();
+      return last.ok
+        ? "Last run: ok, " + when + " (" + last.ms + " ms)."
+        : "Last run FAILED, " + when + " — " + (last.detail || "no detail") + ". That person got no agent; it runs again at their next message.";
+    };
+    const paintInit = () => {
+      box.textContent = "";
+      box.append(el("h4", { textContent: "First-run script" }));
+      box.append(el("p", { className: "sec-note", textContent:
+        "A shell script run once for each new conversation of this group, before its agent starts: as that conversation's own user, in its own folder, with the secrets of the door's profile. The person's first message waits for it (" + data.timeoutSeconds + " s at most). If it fails, no agent is started, the account is erased and it runs again at their next message. People already talking are not affected." }));
+      if (data.unavailable) {
+        box.append(el("p", { className: "sec-note warn", textContent: "Unavailable on this instance: " + data.unavailable }));
+        return;
+      }
+      const area = el("textarea", { id: "gpInitScript", rows: 8, spellcheck: false, value: data.script || "",
+        placeholder: "# sh — e.g.\nmkdir -p notes\nprintf '%s\\n' \"$SHADOK_GUEST_KEY\" > notes/who" });
+      box.append(area);
+      box.append(el("small", { className: "foot-note", textContent:
+        "Variables: SHADOK_GUEST_KEY (wa-<number>, tg-<id>, web-<id>), SHADOK_GUEST_DOOR (whatsapp, telegram, widget, agent), SHADOK_GUEST_DIR, SHADOK_GROUP_ID. A non-zero exit is a failure." }));
+      const state = el("p", { className: "sec-note" + (data.last && !data.last.ok ? " warn" : ""), id: "gpInitLast",
+        textContent: data.script ? lastRunLine(data.last) : "No script: a new conversation starts its agent at once." });
+      box.append(state);
+      const warn = el("p", { className: "sec-note warn", hidden: true });
+      box.append(warn);
+      const save = el("button", { type: "button", id: "gpInitSave", textContent: "Save script" });
+      save.addEventListener("click", async () => {
+        save.disabled = true;
+        warn.hidden = true;
+        try {
+          const r = await fetch("/groups/init", {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ group: g.id, script: area.value }),
+          });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || "could not save (" + r.status + ")");
+          data = Object.assign({}, data, j);
+          paintInit();
+        } catch (e) {
+          warn.textContent = e.message;
+          warn.hidden = false;
+          save.disabled = false;
+        }
+      });
+      box.append(el("div", { className: "widget-bar" }, save));
+    };
+    paintInit();
+  }
+  /**
    * The web widgets of an External group: a chat box a website embeds, each
    * visitor getting an agent of their own in this group. Admin-only — a member
    * gets a 403 from `/widgets` and the section simply does not appear.
@@ -15226,7 +15301,8 @@
       foot.append(pending, save);
       foot.hidden = false;
       // The group's doors. Only an External group can be opened to a website.
-      if (g.nature === "external") renderGroupWidgets(body, g);
+      // Awaited in turn so the two sections always land in the same order.
+      if (g.nature === "external") renderGroupWidgets(body, g).then(() => renderGroupInit(body, g));
       return;
     }
     note("Anyone can see this — it is a label.");
@@ -15267,7 +15343,7 @@
   // ── Secret audit log (read-only, admins) ─────────────────────────────
   // Filtering is server-side (`GET /secrets/audit`): the log can hold tens of
   // thousands of rows, unlike the ledger, so it is not sent whole.
-  const SA_ACTIONS = ["created", "updated", "deleted", "attached", "detached", "injected", "cron-check"];
+  const SA_ACTIONS = ["created", "updated", "deleted", "attached", "detached", "injected", "cron-check", "guest-init"];
   function fillSelect(sel, first, values) {
     const keep = sel.value;
     sel.replaceChildren();
@@ -15298,12 +15374,12 @@
       const who = document.createElement("span");
       // Agent rows say who RECEIVED it and who caused it; vault rows who did it.
       const agent = e.agent ? (e.agentName ? `${e.agentName} (${e.agent.slice(0, 8)})` : e.agent.slice(0, 8)) : "";
-      who.textContent = (e.action === "injected" || e.action === "cron-check")
+      who.textContent = (e.action === "injected" || e.action === "cron-check" || e.action === "guest-init")
         ? `→ ${agent || "?"} · by ${e.actor}`
         : `by ${e.actor}${e.profile ? " · profile " + e.profile : ""}`;
       head.append(act, names, who);
       const meta = document.createElement("div"); meta.className = "sa-meta";
-      meta.textContent = [new Date(e.at).toLocaleString(), e.via, e.profile && (e.action === "injected" || e.action === "cron-check") ? "profile " + e.profile : "", e.detail, e.instance].filter(Boolean).join(" · ");
+      meta.textContent = [new Date(e.at).toLocaleString(), e.via, e.profile && (e.action === "injected" || e.action === "cron-check" || e.action === "guest-init") ? "profile " + e.profile : "", e.detail, e.instance].filter(Boolean).join(" · ");
       li.append(head, meta);
       ul.appendChild(li);
     }

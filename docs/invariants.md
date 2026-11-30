@@ -3160,3 +3160,32 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
     nobody will see.
     Design: `docs/superpowers/specs/2026-11-30-web-widget-door-design.md`,
     decisions 2, 3 and 5.
+
+87. **A program the operator configures to run for a stranger runs as that
+    stranger — and "it did not succeed" must leave nothing half done.** An
+    external group's first-run script (`src/guest-init.ts`) prepares a new
+    conversation's account before its agent exists. Four rules, each the
+    answer to a way it goes wrong.
+    - **Never as the server.** External groups only exist in the deployment
+      where the server is root, so running the script "from the server" would
+      make a settings field a root shell — the cron guard's lesson
+      (invariant 60). It gets the conversation's own `setpriv` drop, an
+      allow-listed environment and the profile secrets its agent will get: it
+      is no more powerful than the agent it prepares the ground for.
+    - **The exit code decides.** A cron guard exits 1 to say "nothing to
+      report" and is judged on stdout (invariant 16). A setup script that
+      exits non-zero did not set things up. Copying the guard's rule here
+      would start agents in accounts whose preparation failed in silence.
+    - **A failure erases the account.** Refusing alone leaves a half-prepared
+      home for the retry to trip over, and one stranded Unix account per
+      stranger for as long as the script is broken. Erasing makes the next
+      message a fresh mint.
+    - **The debt is on disk, written with the mint.** `init: "pending"` on the
+      registry row. In memory, a server that stopped mid-script would find an
+      account at the next message, read it as an old conversation, and start
+      an agent in it. And because the mark is only ever written at the mint,
+      adding a script never runs it against people already talking.
+    The conversation's name is chosen by a stranger: it reaches the script in
+    environment variables and is never spliced into the text the shell parses
+    (`test/guest-init.test.ts` runs a real shell on a hostile name).
+    Design: `docs/superpowers/specs/2026-11-30-external-group-first-run-script-design.md`.
