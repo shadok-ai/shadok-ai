@@ -55,6 +55,15 @@ export const GUEST_RATE_WINDOW_MS = 3_600_000;
 export const GUEST_FULL_CODE = "guest-full";
 
 /**
+ * The `error` code of a spawn refused because the group's first-run script
+ * failed (`src/guest-init.ts`). It lives here, beside the other code a bridge
+ * must recognise, so a bridge does not import the script runner to read it.
+ * Unlike the ceiling, trying again IS the answer: the account was erased and
+ * the next message starts over.
+ */
+export const GUEST_INIT_CODE = "guest-init";
+
+/**
  * This door's limits: what the operator stored, else the defaults.
  *
  * A value that is not a positive integer reads as "not set" rather than as a

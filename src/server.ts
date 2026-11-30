@@ -115,6 +115,8 @@ import {
   liveUidsOfProcStatus,
   teardownConversationUser,
   withExternalUser,
+  withInitDone,
+  withInitPending,
   withRetiring,
   withoutExternalUsers,
   type ExternalUserRow,
@@ -316,6 +318,21 @@ import {
   withWidgetJoined,
   type WidgetFlow,
 } from "./widgets.js";
+import {
+  GUEST_INIT_CODE,
+  GUEST_INIT_TIMEOUT_MS,
+  guestInitCommand,
+  guestInitEnv,
+  guestInitOf,
+  guestInitWriteFlow,
+  loadGuestInits,
+  publicGuestInit,
+  runInitScript,
+  saveGuestInits,
+  withInitRun,
+  withoutStaleInits,
+  type GuestInitDoor,
+} from "./guest-init.js";
 import { prefsFor, savePrefsFor } from "./user-prefs.js";
 import {
   peerFileFor,
@@ -5437,10 +5454,96 @@ async function ensureExternalUser(
     return { ok: false, why: `could not provision this conversation's user: ${e instanceof Error ? e.message : String(e)}` };
   }
   if (verdict.kind === "new") {
-    saveExternalUsers(withExternalUser(rows, verdict.row));
+    // A group with a first-run script owes this conversation one run, and the
+    // debt is written WITH the row: a conversation that existed before the
+    // script did is never marked, so adding a script changes nothing for the
+    // people already talking (`prepareConversation`).
+    const minted = withExternalUser(rows, verdict.row);
+    saveExternalUsers(guestInitOf(loadGuestInits(), g.id) ? withInitPending(minted, r.user) : minted);
     console.log(`guests: minted ${r.user} for one conversation of group ${g.id.slice(0, 8)}`);
   }
   return { ok: true, user: r.user };
+}
+
+/**
+ * Run the group's first-run script for a conversation that still owes one
+ * (`src/guest-init.ts`) — after its account and its directory exist, before
+ * anything is spawned in them.
+ *
+ * A failure refuses the admission AND erases the account. Both halves matter:
+ * refusing alone would leave a half-prepared home for the retry to trip over
+ * (and one stranded account per stranger for as long as the script is broken),
+ * while erasing means the person's next message starts from a clean mint, so
+ * the script never has to be written to survive its own partial run. The one
+ * case where it does meet its own leftovers is a server that stopped mid-run —
+ * the row is still marked, and the script runs again in the same home.
+ */
+async function prepareConversation(
+  g: Group,
+  conversation: string,
+  run: { user: string; cwd: string; door: GuestInitDoor; profile: string | null },
+): Promise<{ ok: true } | { ok: false; why: string }> {
+  const row = externalUserRow(loadExternalUsers(), g.id, conversation);
+  if (!row || row.init !== "pending") return { ok: true };
+  const cfg = guestInitOf(loadGuestInits(), g.id);
+  if (!cfg) {
+    // The script was removed while this conversation waited: nothing is owed.
+    saveExternalUsers(withInitDone(loadExternalUsers(), row.user));
+    return { ok: true };
+  }
+  const profile = run.profile ? getProfile(run.profile) : undefined;
+  // The agent's own slice, resolved by the one builder — never Main's.
+  const secrets = agentSecretEnv(run.profile, profile?.secrets, g.id, conversation);
+  const env = guestInitEnv({
+    base: process.env,
+    secrets,
+    user: run.user,
+    home: homeForUser(run.user, GROUP_HOME_BASE),
+    group: g.id,
+    conversation,
+    door: run.door,
+    dir: run.cwd,
+  });
+  recordSecretAudit({
+    action: "guest-init",
+    secrets: Object.keys(secrets),
+    actor: `first-run script of ${g.name}`,
+    via: "system",
+    agentName: conversation,
+    ...(run.profile ? { profile: run.profile } : {}),
+    instance: process.cwd(),
+  });
+  const cmd = guestInitCommand(run.user, cfg.script);
+  const started = Date.now();
+  const outcome = await runInitScript({
+    cmd: cmd.cmd,
+    argv: cmd.argv,
+    cwd: run.cwd,
+    env,
+    // Before its agent exists, everything this Unix user runs IS the script.
+    killStragglers: () => {
+      const uid = uidOf(run.user);
+      return uid != null && uid !== 0 ? killProcessesOfUid(uid) : undefined;
+    },
+  });
+  const ms = Date.now() - started;
+  saveGuestInits(
+    withInitRun(loadGuestInits(), g.id, {
+      at: Date.now(),
+      ok: outcome.ok,
+      conversation,
+      ms,
+      ...(outcome.ok ? {} : { detail: outcome.detail }),
+    }),
+  );
+  if (outcome.ok) {
+    saveExternalUsers(withInitDone(loadExternalUsers(), row.user));
+    console.log(`guests: first-run script ok for ${row.user} (${conversation}, ${ms}ms)`);
+    return { ok: true };
+  }
+  console.warn(`guests: first-run script FAILED for ${row.user} (${conversation}, group ${g.id.slice(0, 8)}) — ${outcome.detail}. No agent was started; the account is erased and the script runs again at this person's next message.`);
+  await retireConversationUser(row);
+  return { ok: false, why: "this conversation could not be prepared" };
 }
 
 /**
@@ -6166,7 +6269,42 @@ app.delete("/groups", async (req, res) => {
       teardown: (g) => teardownGroupOrConversations(g),
     },
   );
+  // A deleted group's first-run script goes with it.
+  if (r.status < 300) saveGuestInits(withoutStaleInits(loadGuestInits(), loadGroups()));
   res.status(r.status).json(r.body);
+});
+
+// The first-run script of an EXTERNAL group (`src/guest-init.ts`): run once
+// for each new conversation, as that conversation's Unix user, before its
+// agent exists. Admin-only, and the write is browser-only — it is a program
+// that will run with a profile's secrets, the same class as a guardrail.
+app.get("/groups/init", (req, res) => {
+  if (!accountAdmin(req, res, false, "view or change a group's first-run script")) return;
+  const group = String(req.query.group ?? "");
+  res.json({
+    unavailable: migratedIsolationRefusal(DEPLOYMENT_MODE, groupsMigrated),
+    timeoutSeconds: Math.round(GUEST_INIT_TIMEOUT_MS / 1000),
+    ...publicGuestInit(guestInitOf(loadGuestInits(), group)),
+  });
+});
+
+app.put("/groups/init", (req, res) => {
+  const me = accountAdmin(req, res, true, "view or change a group's first-run script");
+  if (!me) return;
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const flow = guestInitWriteFlow({
+    list: loadGuestInits(),
+    groups: loadGroups(),
+    unavailable: migratedIsolationRefusal(DEPLOYMENT_MODE, groupsMigrated),
+    group: typeof b.group === "string" ? b.group : "",
+    script: b.script,
+    by: me.name,
+    now: Date.now(),
+  });
+  if (!flow.ok) return res.status(flow.status).json({ error: flow.error });
+  saveGuestInits(flow.list);
+  console.log(`guests: first-run script of group ${String(b.group).slice(0, 8)} ${flow.init ? "written" : "removed"} by ${me.name}`);
+  res.json(publicGuestInit(flow.init));
 });
 
 /**
@@ -14192,6 +14330,21 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             }
             const early = await connectRefusal(earlyUser);
             if (early) return fail(early.message, early.code, early.user);
+            // The group's first-run script, for a conversation that owes one.
+            // LAST of the refusals that cost nothing: a spawn that was going
+            // to be refused anyway must not have run it, and the next thing
+            // down is the agent itself.
+            const initGroup =
+              spawnConv && earlyUser ? loadGroups().find((x) => x.id === earlyIso.groupPatch.group) : undefined;
+            if (spawnConv && earlyUser && initGroup?.nature === "external") {
+              const prepared = await prepareConversation(initGroup, spawnConv, {
+                user: earlyUser,
+                cwd: effectiveCwd,
+                door: isWidgetBridge ? "widget" : isWhatsAppBridge ? "whatsapp" : guestSetup ? "telegram" : "agent",
+                profile: guestSetup ? guestSetup.profile : typeof msg.profile === "string" && msg.profile ? msg.profile : null,
+              });
+              if (!prepared.ok) return fail(prepared.why, GUEST_INIT_CODE);
+            }
           }
           announceStep("workspace");
           if (msg.worktree && !resumed && !spawnConv && isGitRepo(cwd)) {

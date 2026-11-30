@@ -54,7 +54,7 @@ import {
   type CronSchedule,
 } from "./crons.js";
 import { SHADOK_DIR, guestSetupForCwd, loadConfig, telegramConfig } from "./config.js";
-import { GUEST_FULL_CODE } from "./guest-admit.js";
+import { GUEST_FULL_CODE, GUEST_INIT_CODE } from "./guest-admit.js";
 import {
   dmOnly,
   groupChatRefusal,
@@ -1955,6 +1955,16 @@ export function startTelegram(
             b.typing.stop();
             console.log(`telegram: ${b.key} — not admitted: ${String(m.message ?? "").slice(0, 160)}`);
             sendOps(b, "⚠️ " + m.message, "door-full");
+            try { ws.close(); } catch { /* already closing */ }
+            break;
+          }
+          // The group's first-run script failed: no agent either, so the same
+          // close — but here "send that again" is the truth, the next message
+          // starts the conversation over.
+          if (m.code === GUEST_INIT_CODE) {
+            b.typing.stop();
+            console.log(`telegram: ${b.key} — not prepared: ${String(m.message ?? "").slice(0, 160)}`);
+            sendOps(b, "⚠️ " + m.message, "error");
             try { ws.close(); } catch { /* already closing */ }
             break;
           }

@@ -43,6 +43,17 @@ export interface ExternalUserRow {
    * operator asked to erase.
    */
   retiring?: number;
+  /**
+   * `"pending"` while the group's first-run script has not SUCCEEDED for this
+   * conversation (`src/guest-init.ts`) — absent otherwise, which is also what
+   * every row written before the field existed reads as.
+   *
+   * Written with the row, at the mint, and dropped on success. It is on disk
+   * rather than in memory because the gap it covers is a server that stopped
+   * mid-script: without it the next message would find an account, conclude
+   * the conversation is an old one, and start an agent in a half-prepared home.
+   */
+  init?: "pending";
 }
 
 /**
@@ -113,6 +124,20 @@ export function externalUserRow(
 ): ExternalUserRow | null {
   const unit = conversationUnit(groupId, conversation);
   return rows.find((r) => r.unit === unit) ?? null;
+}
+
+/** Mark a conversation's first-run script as owed (new array). */
+export function withInitPending(rows: readonly ExternalUserRow[], user: string): ExternalUserRow[] {
+  return rows.map((r) => (r.user === user ? { ...r, init: "pending" as const } : r));
+}
+
+/** The first-run script succeeded — or there is none left to run (new array). */
+export function withInitDone(rows: readonly ExternalUserRow[], user: string): ExternalUserRow[] {
+  return rows.map((r) => {
+    if (r.user !== user || r.init === undefined) return r;
+    const { init: _init, ...rest } = r;
+    return rest;
+  });
 }
 
 /** Drop rows (new array) — a torn-down conversation, or a deleted group's lot. */
@@ -329,6 +354,9 @@ export function normalizeExternalUsers(raw: unknown): ExternalUserRow[] {
     // ANY trace of the mark keeps it: a row that was being erased must never
     // read as live because its timestamp was mangled.
     if (row.retiring != null) kept.retiring = typeof row.retiring === "number" && Number.isFinite(row.retiring) ? row.retiring : 0;
+    // Same direction for the first-run script: any trace of the mark means it
+    // is still owed, never that it ran.
+    if (row.init != null) kept.init = "pending";
     out.push(kept);
   }
   return out;

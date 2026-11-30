@@ -33,10 +33,11 @@ export type SecretAuditAction =
   | "attached"  // a profile now references it → its agents will receive it
   | "detached"  // a profile no longer references it
   | "injected"  // handed to a freshly spawned agent's environment
-  | "cron-check"; // handed to a cron guard's shell, no LLM involved
+  | "cron-check" // handed to a cron guard's shell, no LLM involved
+  | "guest-init"; // handed to an external group's first-run script
 
 export const SECRET_AUDIT_ACTIONS: SecretAuditAction[] = [
-  "created", "updated", "deleted", "attached", "detached", "injected", "cron-check",
+  "created", "updated", "deleted", "attached", "detached", "injected", "cron-check", "guest-init",
 ];
 
 /** Through which door the action came. */

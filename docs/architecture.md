@@ -1055,6 +1055,38 @@ Not handled yet: an account minted for a visitor whose first spawn was then
 refused (the space not connected to Claude, say) has no channel row, so
 neither the ceiling nor retention sees it; it stays until the group is deleted.
 
+## The first-run script of an external group (`src/guest-init.ts`)
+
+A shell script the operator writes once per External group, run for every new
+conversation before its agent exists. Design:
+`docs/superpowers/specs/2026-11-30-external-group-first-run-script-design.md`.
+
+- **When.** `ensureExternalUser` mints the conversation's account and, if the
+  group has a script, writes `init: "pending"` on the registry row in the same
+  save. `prepareConversation` runs from the `start` handler once the working
+  directory exists and the sign-in check passed — the last refusal before
+  anything is spawned — and only for a row still marked. A conversation minted
+  before the script existed is never marked.
+- **As whom.** The conversation's own Unix user, through the `setpriv` drop a
+  spawn and a cron guard use, with `guestInitEnv`: an allow-list of the
+  server's variables, the profile's secrets from the conversation's own vault
+  slice (`agentSecretEnv`), the run's facts, then the drop user's identity.
+  The conversation's name travels in variables, never in the script's text.
+- **Outcome.** The exit code (`initOutcome`). `runInitScript` gives the
+  script a process group of its own and kills the whole group at the
+  deadline: `execFile`'s timeout kills the shell and then waits on pipes a
+  surviving child keeps open, which would hold a first message well past 60 s. On success the mark is dropped.
+  On failure the spawn is refused with `GUEST_INIT_CODE`, the account is
+  erased (`retireConversationUser`) so the retry starts from a fresh mint, and
+  each bridge tells the person to write again. The last run is kept on the
+  group's row for the panel.
+- **Who writes it.** `PUT /groups/init`, admin and browser-only; `GET` is
+  admin-only. Stored in `~/.shadok-ai/guest-init/<instance>.json`.
+
+Trade-off: the mark lives on disk rather than in memory because the gap it
+covers is a server that stopped mid-script — without it the next message would
+find an account and start an agent in a half-prepared home.
+
 ## Profiles & secrets
 
 **Instance context** (`src/instance-context.ts`, design
