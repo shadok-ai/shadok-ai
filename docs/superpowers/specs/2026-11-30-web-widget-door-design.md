@@ -2,7 +2,8 @@
 
 Design, drafted 2026-11-30 from a cockpit conversation with the operator and
 checked against the code as it was at `cd58f42`. Status: **approved by the
-operator 2026-11-30. Step 1 (the record, its rules and the admin routes) is
+operator 2026-11-30. Step 1 (the record, its rules and the admin routes) and
+the server half of step 2 (the binding, the `widget` origin, admission) are
 built; nothing serves a visitor yet.** A fresh reader checked it against the
 code once; what that check changed is folded in below. Points the operator settled are
 marked **[OPERATOR]**; a call made here that the operator did not make is
@@ -80,8 +81,10 @@ conversation, files included.
   this instance's ceiling (decision 2, the ticket).
 - **Observable Telegram, WhatsApp or cockpit behaviour changing** because this
   was added. Some of their code is necessarily touched (the upgrade router,
-  the door hand-over, the origin lists); what they do must not move, and the
-  tests that pin them stay green untouched.
+  the door hand-over, the origin lists); what they do must not move. The tests that
+  pin their behaviour stay green untouched; the ones that pin the exact TEXT
+  of a line this adds a branch to are updated to the new text, keeping every
+  assertion they made.
 
 ## The model in one page
 

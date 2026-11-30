@@ -133,6 +133,9 @@ export type ConnectionFacts = {
   telegramBridge: boolean;
   /** Presented the per-process WhatsApp-bridge secret (src/wa-bridge.ts). */
   whatsappBridge: boolean;
+  /** Presented the per-process widget-bridge secret (the web widget's door).
+   *  Optional so the callers that predate it need not name it. */
+  widgetBridge?: boolean;
   /** Signed by a verified agent session key (pilotctl inside an agent). */
   agent: boolean;
   /** Authenticated as a peer instance (`x-shadok-peer`). */
@@ -163,6 +166,8 @@ export function connectionOrigin(c: ConnectionFacts, claimed: unknown): string {
   if (c.systemDrive) return "cron";
   if (c.telegramBridge) return "telegram";
   if (c.whatsappBridge) return "whatsapp";
+  // `widget`, not `web`: `web` is the cockpit, a signed-in person.
+  if (c.widgetBridge) return "widget";
   if (c.agent) return "agent";
   if (c.peer) return "peer";
   if (c.browser) return "web";

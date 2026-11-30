@@ -40,7 +40,7 @@ export const SECRET_AUDIT_ACTIONS: SecretAuditAction[] = [
 ];
 
 /** Through which door the action came. */
-export type SecretAuditVia = "web" | "agent" | "telegram" | "whatsapp" | "cron" | "peer" | "api" | "system";
+export type SecretAuditVia = "web" | "agent" | "telegram" | "whatsapp" | "widget" | "cron" | "peer" | "api" | "system";
 
 export interface SecretAuditRow {
   at: number;
@@ -107,6 +107,7 @@ export function spawnActor(c: {
   if (c.origin === "cron") return { actor: "cron", via: "cron" };
   if (c.origin === "telegram") return { actor: c.from ? `telegram ${c.from}` : "telegram", via: "telegram" };
   if (c.origin === "whatsapp") return { actor: c.from ? `whatsapp ${c.from}` : "whatsapp", via: "whatsapp" };
+  if (c.origin === "widget") return { actor: c.from ? `widget ${c.from}` : "widget", via: "widget" };
   if (c.origin === "web") return { actor: c.account || "unknown", via: "web" };
   return { actor: c.account || c.origin || "unknown", via: c.origin ? "api" : "system" };
 }

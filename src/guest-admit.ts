@@ -1,5 +1,6 @@
 import { type GuestSetup, guestWorkDirName } from "./tg-guests.js";
 import { waGuestWorkDirName } from "./wa-guests.js";
+import { webGuestWorkDirName } from "./web-guests.js";
 
 /**
  * The admission ceiling of an open door: how many strangers it holds at once,
@@ -98,7 +99,7 @@ export function requestedLimits(b: Record<string, unknown>): Partial<GuestLimits
 
 /**
  * The conversation a channel belongs to, named the way its directory is
- * (`tg-<id>` / `wa-<digits>`), or null when the channel is not a guest's.
+ * (`tg-<id>` / `wa-<digits>` / `web-<visitor>`), or null when the channel is not a guest's.
  *
  * That name is the key the whole ceiling counts on, and it is REUSED rather
  * than invented: it is already what makes a person come back to their own
@@ -120,10 +121,12 @@ export function guestConversationKey(
   c: {
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { id: string } | null;
+    web?: { visitor: string } | null;
   } | null | undefined,
 ): string | null {
   if (!c) return null;
   if (c.whatsapp) return waGuestWorkDirName(c.whatsapp.id);
+  if (c.web) return webGuestWorkDirName(c.web.visitor);
   const t = c.telegram;
   // A topic (`threadId`) is a board agent and a negative id is a group chat:
   // neither is a guest's conversation. `guestWorkDirName` refuses both.
@@ -150,6 +153,7 @@ export function liveGuestKeys(
     group?: string | null;
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { id: string } | null;
+    web?: { visitor: string } | null;
   }[],
   groupId: string,
 ): Set<string> {

@@ -91,7 +91,9 @@ test("the spawn resolution carries the conversation, and refuses without it", ()
   assert.match(start, /conversation: guestDir \?\? guestConversationKey\(storedRow\)/);
   assert.match(start, /conversation: guestDir,/);
   assert.equal((start.match(/if \((early)?[Ii]so(lation)?\.refusal\)/g) ?? []).length, 2);
-  assert.equal((start.match(/"guest-isolation"/g) ?? []).length, 3);
+  // The fourth is the web widget's door, which opens onto an external group
+  // or onto nothing.
+  assert.equal((start.match(/"guest-isolation"/g) ?? []).length, 4);
 });
 
 test("a channel's own state and media follow its conversation", () => {

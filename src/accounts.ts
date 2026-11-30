@@ -365,6 +365,10 @@ export function promptAuthor(
   if (origin === "telegram") return claimed;
   // The WhatsApp bridge, on the same terms: its own secret, never a frame.
   if (origin === "whatsapp") return claimed;
+  // The widget bridge too. What it names is what the SITE said the visitor is
+  // called — unverified, and cleaned of anything that could end the header
+  // (`cleanContext`) before it gets here.
+  if (origin === "widget") return claimed;
   return undefined;
 }
 
