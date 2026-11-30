@@ -24,6 +24,7 @@ import {
   lastPromptAt,
   listSessions,
   loadHistory,
+  historyFromRaw,
   resumedTurnStart,
   transcriptFilePath,
   type TuiDialog,
@@ -102,6 +103,7 @@ import {
   liveGuestKeys,
   requestedLimits,
 } from "./guest-admit.js";
+import { filesAccessVerdict, folderRelPath, listArgv, parseListOutput, tarCreateArgv, tarExtractArgv, SEED_MAX_BYTES } from "./agent-files.js";
 import { agentConversationName, conversationUnit, unitConversation, unitFor, unitGroup } from "./isolation-unit.js";
 import {
   conversationHeld,
@@ -2833,6 +2835,9 @@ app.use((req, res, next) => {
   // And `GET /live`, so a peer can find the agents it left behind: the handler
   // narrows a restricted peer to the ones it spawned (`restrictedBoxOf`).
   if (req.method === "GET" && req.path === "/live" && peerName(req)) return next();
+  // And its own agents' transcript and files: the handler lets a peer reach
+  // only the agents it created (`filesAccessVerdict`), whatever its scope.
+  if ((req.method === "GET" || req.method === "PUT") && /^\/agents\/[^/]+\/(transcript|files)$/.test(req.path) && peerName(req)) return next();
   if (req.method === "GET" && (req.headers.accept ?? "").includes("text/html"))
     return sendLogin(req, res);
   return res.status(401).json({ error: "unauthorized" });
@@ -9768,7 +9773,15 @@ function sessionOsUser(sessionId: string): { ok: true; user: string | null } | {
   if (DEPLOYMENT_MODE !== "multi-tenant") return { ok: true, user: null };
   const ch = loadChannels().find((c) => c.sessionId === sessionId);
   if (!ch) return { ok: false };
-  return osUserForChannelGroup(ch.group, loadGroups(), commonsOsUser({ migrated: groupsMigrated, mode: DEPLOYMENT_MODE }));
+  // The conversation too: in an external group it IS the unit, and without it
+  // the resolution refuses — every file an agent of such a group offered or
+  // sent then answered "this agent's group no longer exists".
+  return osUserForChannelGroup(
+    ch.group,
+    loadGroups(),
+    commonsOsUser({ migrated: groupsMigrated, mode: DEPLOYMENT_MODE }),
+    guestConversationKey(ch),
+  );
 }
 
 /** `statForOffer`, but as `user` when there is one — `stat` under `setpriv`. */
@@ -9934,6 +9947,170 @@ app.get("/download", async (req, res) => {
     return swapped();
   }
   serveStaticFile(req, res, path.basename(wanted), opened.stat.size, fdSource(opened.fd));
+});
+
+// ── The creator's view of an agent it spawned (src/agent-files.ts) ──────────
+// Its full transcript, its folder's files, and a starting set of files seeded
+// into that folder — for a test bench that spawns an agent, drives it, then has
+// to judge what it did. Creator only among machine callers (`filesAccessVerdict`):
+// the peer that created it, or its parent agent. Everything that touches the
+// folder runs as the agent's own Unix user (invariant 60).
+
+/** Resolve `:id` (a prefix is legal — invariant 17) and decide who may touch it. */
+function creatorTarget(
+  req: express.Request,
+  res: express.Response,
+): { ch: Channel; user: string | null } | null {
+  const chans = loadChannels();
+  const found = resolveResumeId(chans.map((c) => c.sessionId), String(req.params.id ?? ""));
+  const ch = found.ok ? chans.find((c) => c.sessionId === found.id) : undefined;
+  const peer = peerName(req);
+  const agent = peer ? null : callerOf(req).id;
+  const verdict = filesAccessVerdict(
+    ch,
+    { peer, agent, person: !peer && !agent && !!currentAccount(req) },
+    ch ? mayActFor(req, ch.sessionId) : false,
+  );
+  if (!verdict.ok) {
+    res.status(verdict.status).json({ error: verdict.error });
+    return null;
+  }
+  const who = sessionOsUser(ch!.sessionId);
+  if (!who.ok) {
+    res.status(409).json({ error: "this agent has no Unix user to act as — its group or conversation cannot be resolved" });
+    return null;
+  }
+  return { ch: ch!, user: who.user };
+}
+
+/**
+ * Stream a child's stdout as the response — headers only once the first byte
+ * arrives, so a child that produces nothing (no such file, unreadable) can still
+ * answer a JSON 404 instead of an empty 200. Backpressure via `pipe`; the child
+ * dies with the response.
+ */
+function streamChildOut(
+  res: express.Response,
+  child: ReturnType<typeof spawnChild>,
+  headers: Record<string, string>,
+  empty: (stderr: string) => void,
+  done?: (code: number | null, stderr: string) => void,
+): void {
+  let err = "";
+  let started = false;
+  child.stderr?.on("data", (d) => { if (err.length < 1000) err += String(d); });
+  res.on("close", () => { if (child.exitCode === null) child.kill(); });
+  child.on("error", () => { if (!res.headersSent) res.status(500).json({ error: "the command could not run" }); });
+  child.stdout!.once("data", (chunk) => {
+    started = true;
+    for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+    res.write(chunk);
+    child.stdout!.pipe(res);
+  });
+  child.on("close", (code) => {
+    if (!started) return res.headersSent ? undefined : empty(err.trim());
+    done?.(code, err.trim());
+  });
+}
+
+app.get("/agents/:id/transcript", (req, res) => {
+  const t = creatorTarget(req, res);
+  if (!t) return;
+  const { ch, user } = t;
+  const home = channelStateHome(ch);
+  // `turns`: what the cockpit replays as the chat (files and drafts included).
+  // Read with the AGENT's rights like the raw branch, then parsed here: the
+  // file sits in the agent's own writable HOME, and `loadHistory` reads as the
+  // server — root, in multi-tenant — so a symlink the agent put in its place
+  // would hand its creator a NEIGHBOUR's transcript, which parses perfectly
+  // (invariant 60).
+  if (req.query.format === "turns") {
+    if (!user) return res.json(historyWithOffers(loadHistory(ch.cwd, ch.sessionId, home), ch.sessionId));
+    const { cmd, argv } = readAsUserArgv(user, transcriptFilePath(ch.cwd, ch.sessionId, home));
+    return execFile(cmd, argv, { cwd: "/", encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 60_000 }, (err, raw) => {
+      if (err && !raw) return res.status(404).json({ error: "no transcript yet" });
+      res.json(historyWithOffers(historyFromRaw(raw), ch.sessionId));
+    });
+  }
+  // Otherwise the raw `.jsonl`, every line: tool calls, results, usage. The
+  // file lives in the agent's own writable HOME, so it is read with the agent's
+  // rights — a symlink planted in its place reaches nothing the agent could not.
+  const file = transcriptFilePath(ch.cwd, ch.sessionId, home);
+  const headers = { "Content-Type": "application/x-ndjson; charset=utf-8", "X-Content-Type-Options": "nosniff" };
+  if (user) {
+    const { cmd, argv } = readAsUserArgv(user, file);
+    const child = spawnChild(cmd, argv, { cwd: "/", stdio: ["ignore", "pipe", "pipe"] });
+    return streamChildOut(res, child, headers, () => res.status(404).json({ error: "no transcript yet" }));
+  }
+  const opened = openForServe(file, true);
+  if (!opened) return res.status(404).json({ error: "no transcript yet" });
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+  fs.createReadStream("", { fd: opened.fd, autoClose: true }).pipe(res);
+});
+
+app.get("/agents/:id/files", (req, res) => {
+  const t = creatorTarget(req, res);
+  if (!t) return;
+  const rel = folderRelPath(req.query.path);
+  if (!rel) return res.status(400).json({ error: "path must be relative to the agent's folder, with no '..'" });
+  const { ch, user } = t;
+  if (req.query.list === "1" || req.query.list === "true") {
+    const { cmd, argv } = listArgv(user, ch.cwd, rel);
+    return execFile(cmd, argv, { cwd: "/", encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: 30_000 }, (err, out) => {
+      if (err && !out) return res.status(404).json({ error: "nothing readable at that path" });
+      res.json({ root: ch.cwd, path: rel, ...parseListOutput(out) });
+    });
+  }
+  // The files themselves, as a tar: one transfer for a file or a whole tree,
+  // dates kept, links as links.
+  const { cmd, argv } = tarCreateArgv(user, ch.cwd, rel);
+  const child = spawnChild(cmd, argv, { cwd: "/", stdio: ["ignore", "pipe", "pipe"] });
+  streamChildOut(
+    res,
+    child,
+    { "Content-Type": "application/x-tar", "Content-Disposition": `attachment; filename="${ch.sessionId.slice(0, 8)}.tar"` },
+    (e) => res.status(404).json({ error: e || "nothing readable at that path" }),
+    // An unreadable file inside a readable tree still yields an archive — of
+    // everything else; the log says what was skipped.
+    (code, e) => { if (code) console.log(`agent files: ${ch.sessionId.slice(0, 8)} archive ended with code ${code}: ${e}`); },
+  );
+});
+
+app.put("/agents/:id/files", (req, res) => {
+  const t = creatorTarget(req, res);
+  if (!t) return;
+  const rel = folderRelPath(req.query.path);
+  if (!rel) return res.status(400).json({ error: "path must be relative to the agent's folder, with no '..'" });
+  const type = String(req.headers["content-type"] ?? "");
+  if (!/^application\/(x-)?tar\b/.test(type)) return res.status(415).json({ error: "send a tar archive (Content-Type: application/x-tar)" });
+  const declared = Number(req.headers["content-length"] ?? NaN);
+  if (Number.isFinite(declared) && declared > SEED_MAX_BYTES)
+    return res.status(413).json({ error: `archive too large (over ${SEED_MAX_BYTES / 1024 / 1024} MB)` });
+  const { ch, user } = t;
+  const { cmd, argv } = tarExtractArgv(user, ch.cwd, rel);
+  const child = spawnChild(cmd, argv, { cwd: "/", stdio: ["pipe", "ignore", "pipe"] });
+  let err = "";
+  let bytes = 0;
+  let over = false;
+  child.stderr!.on("data", (d) => { err += String(d).slice(0, 1000); });
+  child.stdin!.on("error", () => { /* tar exited early: its code says why */ });
+  req.on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    if (bytes > SEED_MAX_BYTES && !over) {
+      over = true;
+      child.kill();
+      req.unpipe(child.stdin!);
+    }
+  });
+  req.pipe(child.stdin!);
+  child.on("error", () => { if (!res.headersSent) res.status(500).json({ error: "tar could not run" }); });
+  child.on("close", (code) => {
+    if (res.headersSent) return;
+    if (over) return res.status(413).json({ error: `archive too large (over ${SEED_MAX_BYTES / 1024 / 1024} MB) — what was already extracted stays` });
+    if (code) return res.status(422).json({ error: err.trim() || `tar exited with code ${code}` });
+    console.log(`agent files: seeded ${bytes} bytes into ${ch.sessionId.slice(0, 8)}:${rel}`);
+    res.json({ ok: true, root: ch.cwd, path: rel, bytes });
+  });
 });
 
 /**
