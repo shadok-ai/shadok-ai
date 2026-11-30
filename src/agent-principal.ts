@@ -17,6 +17,7 @@
  */
 
 import type { Role } from "./accounts.js";
+import { isAgentConversation } from "./isolation-unit.js";
 
 /** Who an agent is, as far as authorization goes. */
 export interface AgentPrincipal {
@@ -85,6 +86,9 @@ export function agentAccountName(sessionId: string): string {
  *    the DM owner. `dmOwner` unknown means every DM is a guest's, which is the
  *    fail-closed direction: boxing the owner's own agent costs it the sight of
  *    its siblings, while un-boxing a stranger's costs the instance a wall.
+ *  - an agent spawned INTO an external group (`Channel.conversation`) is boxed
+ *    like a guest: it is a member of the strangers' group, and without the box
+ *    that membership would show it every other conversation there.
  *  - anything else — a board topic, a group chat, a plain web agent — is not a
  *    guest's and is not boxed.
  *
@@ -96,10 +100,12 @@ export function guestConversationOf(
   ch: {
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { account: string; id: string } | null;
+    conversation?: string | null;
   } | null | undefined,
   dmOwner: number | null,
 ): string | null {
   if (!ch) return null;
+  if (isAgentConversation(ch.conversation)) return `ag:${ch.conversation}`;
   if (ch.whatsapp) return `wa:${ch.whatsapp.account}:${ch.whatsapp.id}`;
   const tg = ch.telegram;
   if (!tg || tg.threadId != null || !(tg.chatId > 0)) return null;
@@ -128,6 +134,7 @@ export function resolveAgentPrincipal(
     createdByPeer?: string;
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { account: string; id: string } | null;
+    conversation?: string | null;
   }[],
   peerScope: (name: string) => "admin" | "member" | "restricted" | null,
   liveProfile?: string | null,

@@ -3191,6 +3191,21 @@ last, so an interrupted erasure is finished at boot, or before that person is
 admitted again, and never undone by a re-provision. An agent that is only asleep
 keeps everything; deleting the group erases every conversation the same way.
 
+**A conversation can also be opened from the inside.** A non-door spawn that
+names an external group the caller can see (`externalSpawnGroup`: a member, or
+a peer invited into it — `pilotctl spawn --group <id>`) gets a conversation of
+its own, `ag-<its session id>` (`agentConversationName`), stored on the channel
+(`Channel.conversation`, SERVER_OWNED) in the same upsert as its group, and read
+back first by `guestConversationKey` — so every per-conversation store follows
+it with no new code path: its own `sk-x…` user and HOME, its folder there (no
+worktree), the group's door secrets, the box (`guestConversationOf`), and the
+erasure when the agent is deleted. It is not a stranger, so the door's ceiling
+does not count it (`liveGuestKeys`). The sign-in is checked before the
+`useradd`, since the account is named after a one-off session id and a refused
+spawn must not leave it behind. Before this, such a request was not refused but
+silently moved to the creator's own group, and the caller believed its agent sat
+among the guests; `/live` now names each agent's group (`group`, `groupName`).
+
 **The vault slice is the one store that dies with the agent** (`src/guest-vault.ts`,
 invariant 85). A guest's agent can keep a credential it obtained — the person
 should not have to hand the same token over on every message — and the vault
@@ -3807,7 +3822,7 @@ in `src/detect.ts`, and `busy` stays up so no prompt is typed into it)
 — so a machine client can classify a refusal without matching on the message
 text.
 
-**HTTP:** `/usage` (5h/7d + pace verdict), `/live` (running sessions),
+**HTTP:** `/usage` (5h/7d + pace verdict), `/live` (running sessions, each with its `group` id and `groupName`),
 `/sessions` `/recover` (resumable), `/diff`, `/agent-folders` (GET/PUT — the
 visual folders of the agents inside a group, `src/agent-folders.ts`: GET shows the
 folders of the groups the viewer can see (Main's to everyone); PUT is browser-only,

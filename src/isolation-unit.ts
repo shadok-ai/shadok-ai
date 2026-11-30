@@ -110,3 +110,31 @@ export function osUserForUnit(unit: UnitId, nature: Group["nature"]): string | n
   }
   return "sk-x" + createHash("sha256").update(unit).digest("hex").slice(0, 27);
 }
+
+/**
+ * The conversation an agent gets when it is spawned INTO an external group by
+ * someone who can see that group (a member, a peer invited into it) rather
+ * than admitted through a door.
+ *
+ * Without one, that spawn had no isolation unit and the group was simply not a
+ * target: the request fell back, in silence, to the creator's own group. An
+ * agent-made conversation is a conversation like a stranger's — its own Unix
+ * user, its own HOME, its own vault slice, the group's door secrets — so it
+ * runs exactly where a patient would, which is what an end-to-end test of the
+ * door needs, and no other conversation can see it or be seen from it.
+ *
+ * Named after the agent's own session id, which is a fresh UUID the server
+ * minted: unique, never chosen by the caller, and a legal directory name. The
+ * `ag-` prefix keeps it apart from a door's `tg-` / `wa-` / `web-` names, so
+ * two sources can never name one conversation.
+ */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function agentConversationName(sessionId: string): string | null {
+  return UUID.test(sessionId) ? `ag-${sessionId}` : null;
+}
+
+/** Is this a conversation name `agentConversationName` could have produced? */
+export function isAgentConversation(name: unknown): name is string {
+  return typeof name === "string" && name.startsWith("ag-") && UUID.test(name.slice(3));
+}

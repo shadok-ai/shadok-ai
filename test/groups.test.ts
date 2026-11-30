@@ -319,7 +319,7 @@ test("mergeGroupsPut: a member may change a restricted group's members", () => {
 });
 
 // ── spawnGroupForRequest ──────────────────────────────────────────────────────
-import { spawnGroupFor, spawnGroupForRequest, isRoster } from "../src/groups.js";
+import { spawnGroupFor, spawnGroupForRequest, externalSpawnGroup, isRoster } from "../src/groups.js";
 import { readFileSync } from "node:fs";
 {
   const mainG: Group = { id: MAIN_GROUP_ID, name: "Main", nature: "public", members: [], createdAt: 0 };
@@ -408,7 +408,7 @@ test("server start handler derives parentGroupId from callerAgent (not msg.paren
   // the CONVERSATION and the guest marker, since an external group isolates per
   // conversation and only the door's own spawn may land in one.
   assert.equal((src.match(/parentGroupId,\n\s*(\/\/[^\n]*\n\s*)*conversation:/g) ?? []).length, 2);
-  assert.equal((src.match(/guest: !!guestSetup,/g) ?? []).length, 2);
+  assert.equal((src.match(/guest: !!spawnConv,/g) ?? []).length, 2);
 });
 
 // ── A restricted group can never be left with no member ─────────────────────
@@ -558,9 +558,29 @@ test("an external group is never a HOME group, and never a spawn target", () => 
   assert.equal(spawnGroupFor(ada, groups)?.id, "main");
   assert.equal(spawnGroupForRequest(ada, groups, "door")?.id, "main", "an explicit request is refused");
   assert.equal(spawnGroupForRequest(ada, groups, null, "door")?.id, "main", "a parent group too");
-  // …except the door's own guest spawn, proven by the bridge's secret: a
+  // …except a spawn carrying a conversation — the door's guest, proven by the
+  // bridge's secret, or one a member opens (`externalSpawnGroup` below): a
   // conversation is the only thing in that group with a unit to run as.
   assert.equal(spawnGroupForRequest(ada, groups, "door", null, true)?.id, "door");
+});
+
+test("externalSpawnGroup: a visible external group is a target — with a conversation of its own", () => {
+  const groups = [
+    { id: "main", name: "main", nature: "public" as const, members: [], createdAt: 0 },
+    doorG,
+    { id: "team", name: "Team", nature: "restricted" as const, members: ["ada"], createdAt: 0 },
+  ];
+  const ada = { name: "ada", role: "member" as const };
+  assert.equal(externalSpawnGroup(ada, groups, "door")?.id, "door", "a member may spawn there");
+  // Nothing else changes: other natures resolve the way they always did.
+  assert.equal(externalSpawnGroup(ada, groups, "team"), null);
+  assert.equal(externalSpawnGroup(ada, groups, "main"), null);
+  assert.equal(externalSpawnGroup(ada, groups, null), null);
+  assert.equal(externalSpawnGroup(ada, groups, "nope"), null);
+  // Nobody plants an agent among strangers they cannot see…
+  assert.equal(externalSpawnGroup({ name: "zoe", role: "admin" as const }, groups, "door"), null);
+  // …and a guest, boxed to its own session, sees no group at all.
+  assert.equal(externalSpawnGroup({ ...ada, onlySession: "s1" }, groups, "door"), null);
 });
 
 test("the nature is chosen at creation and never converted", () => {

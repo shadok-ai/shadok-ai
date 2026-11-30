@@ -45,6 +45,13 @@ export interface Channel {
    *  web widget — its own field, for the reason `whatsapp` has one.
    *  Server-owned; written by the widget bridge only (src/web-guests.ts). */
   web?: WebBinding | null;
+  /** The conversation of an agent spawned INTO an external group rather than
+   *  admitted through a door (`agentConversationName`: `ag-<its session id>`).
+   *  In such a group the conversation is the isolation unit — its Unix user,
+   *  its HOME, its vault slice — so it is stored at birth and read back on
+   *  every resume (`guestConversationKey`), never derived from the caller.
+   *  Server-owned; written once, by the start handler. */
+  conversation?: string | null;
   /** What the user WANTS: should this channel also live in Telegram?
    *  Distinct from `telegram` — without an explicit intent, "not mirrored yet"
    *  and "deliberately not mirrored" are indistinguishable, and the reconcile
@@ -125,6 +132,9 @@ export function isMirrored(c: Channel): boolean {
   if (c.whatsapp) return false;
   // Nor a website visitor's.
   if (c.web) return false;
+  // Nor an agent living among them: it is boxed like a guest, so a board topic
+  // would be the one place its conversation reached beyond its own group.
+  if (c.conversation) return false;
   return c.mirror ?? !!c.telegram;
 }
 
@@ -135,7 +145,7 @@ export function isMirrored(c: Channel): boolean {
  * only resume its own agents" — which broke any multi-step remote exchange
  * (the holder's first resume ran; the browser's next sync wiped the owner). Same
  * loss as `profile`/`parent` before they were listed here. */
-const SERVER_OWNED = ["cwd", "branch", "repo", "telegram", "whatsapp", "web", "profile", "model", "effort", "parent", "home", "group", "createdByPeer", "spawnFp", "spawnAt", "spawnClaudeVer", "skills", "createdBy"] as const;
+const SERVER_OWNED = ["cwd", "branch", "repo", "telegram", "whatsapp", "web", "conversation", "profile", "model", "effort", "parent", "home", "group", "createdByPeer", "spawnFp", "spawnAt", "spawnClaudeVer", "skills", "createdBy"] as const;
 
 /**
  * Pure: is this channel the environment's home base — pinned and never closable?
@@ -407,6 +417,8 @@ export function mergeChannels(
       // And for the web binding: a planted one would hand a browser someone
       // else's conversation name, i.e. their Unix user on the next resume.
       delete born.web;
+      // And for an agent-made conversation: a planted name is a Unix user.
+      delete born.conversation;
       result.push(born);
       continue;
     }
@@ -418,6 +430,7 @@ export function mergeChannels(
     if (prev.createdBy === undefined) delete merged.createdBy;
     if (prev.whatsapp === undefined) delete merged.whatsapp;
     if (prev.web === undefined) delete merged.web;
+    if (prev.conversation === undefined) delete merged.conversation;
     if (!("group" in c) && prev.group !== undefined) merged.group = prev.group;
     // Same for `folder`: a tab pushes it only when it filed the agent itself, so
     // one that had not seen a move made elsewhere cannot write the old one back.

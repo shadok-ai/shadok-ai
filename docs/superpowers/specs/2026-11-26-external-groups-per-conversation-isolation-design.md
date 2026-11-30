@@ -188,6 +188,14 @@ that today answers "same group, so yes": the session list, the channel list,
 resume and recover, diff, media, the secret routes, and spawning (a guest agent
 cannot spawn at all, which is the narrowest and the right default).
 
+*Amendment (2026-11-30): a member of the group — a person, or a peer invited
+into it — may spawn an agent INTO it. That agent gets a conversation of its own
+(`ag-<session id>`), and with it everything a guest's conversation has: its own
+Unix user and HOME, the group's door secrets, this box, and the erasure on
+delete. It does not count against the door's admission ceiling. Before this, an
+external group was not a target for anything but its door, and the request fell
+back without a word to the creator's own group.*
+
 *Status: **confirmed end to end** while building step 1 — against an unpatched
 build, a guest's agent listed every channel of the instance, saw the connected
 account shared with the door's group, and obtained its provider token from

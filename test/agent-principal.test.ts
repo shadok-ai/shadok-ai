@@ -282,3 +282,11 @@ test("a guest principal becomes a viewer boxed to its own session", () => {
   const q = resolveAgentPrincipal("s-guest", [{ sessionId: "s-guest", group: "door" }], () => null);
   assert.equal(viewerFor(agentAccount(q))?.onlySession, undefined);
 });
+
+test("an agent spawned into an external group is boxed like a guest", () => {
+  const conv = "ag-0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f";
+  assert.equal(guestConversationOf({ conversation: conv }, null), `ag:${conv}`);
+  assert.equal(guestConversationOf({ conversation: "not-ours" }, null), null);
+  const p = resolveAgentPrincipal("0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f", [{ sessionId: "0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f", group: "door", conversation: conv }], () => null);
+  assert.equal(p.guest, `ag:${conv}`);
+});

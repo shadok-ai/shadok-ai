@@ -93,7 +93,7 @@ test("start: a guest's agent lands in the configured group or nowhere (invariant
 });
 
 test("start: a guest gets no worktree, and runs in its group's own home", () => {
-  assert.match(START, /if \(msg\.worktree && !resumed && !guestSetup && isGitRepo\(cwd\)\)/);
+  assert.match(START, /if \(msg\.worktree && !resumed && !spawnConv && isGitRepo\(cwd\)\)/);
   // …inside that home, in a directory of its own — see below.
   assert.match(START, /effectiveCwd = ensureGuestWorkDir\(agentStateHome\(earlyUser\), guestDir, earlyUser\)/);
 });

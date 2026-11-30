@@ -185,3 +185,21 @@ test("requestedLimits: only positive integers come through", () => {
   assert.deepEqual(requestedLimits({ limits: { live: 12, perHour: -4 } }), { live: 12 });
   assert.deepEqual(requestedLimits({ limits: { live: 1.5 } }), {});
 });
+
+test("an agent-made conversation is its row's key, and the door's ceiling does not count it", () => {
+  const conv = "ag-0f3c2a1e-7b4d-4c8a-9e21-5a6b7c8d9e0f";
+  assert.equal(guestConversationKey({ conversation: conv }), conv);
+  // Read before any transport binding: it is the only one such a row has.
+  assert.equal(guestConversationKey({ conversation: conv, telegram: { chatId: 5 } }), conv);
+  // A value the server could not have written is not a conversation.
+  assert.equal(guestConversationKey({ conversation: "../../etc" }), null);
+  const keys = liveGuestKeys(
+    [
+      { group: "door", conversation: conv },
+      { group: "door", whatsapp: { id: "33612345678@s.whatsapp.net" } },
+    ],
+    "door",
+  );
+  assert.equal(keys.size, 1, "the operator testing the door does not take a stranger's seat");
+  assert.ok(!keys.has(conv));
+});
