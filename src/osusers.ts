@@ -176,8 +176,9 @@ export function resolveSpawnIsolation(input: {
    * group or as the commons.
    */
   conversation?: string | null;
-  /** This spawn is the door admitting a guest — the only kind an external
-   *  group accepts (`spawnGroupForRequest`). */
+  /** This spawn carries a conversation of its own — the door admitting a
+   *  guest, or an agent spawned into an external group (`externalSpawnGroup`)
+   *  — the only kind an external group accepts (`spawnGroupForRequest`). */
   guest?: boolean;
 }): { user: string | null; groupPatch: { group?: string }; refusal?: string } {
   if (input.mode !== "multi-tenant") return { user: null, groupPatch: {} };

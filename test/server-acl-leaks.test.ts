@@ -183,7 +183,7 @@ test("CRIT2 wiring: each term-* case carries the mayDriveSession gate", () => {
 test("IMPORTANT3 wiring: GET /live filters sessions by group visibility", () => {
   const live = SERVER_SRC.indexOf('app.get("/live"');
   assert.ok(live > 0, "the /live route must exist");
-  const body = SERVER_SRC.slice(live, live + 1600);
+  const body = SERVER_SRC.slice(live, live + 2400);
   assert.ok(body.includes("visible(s.id)"), "/live must filter the session list by group visibility");
   assert.ok(body.includes("canSeeGroup(g, viewer)"), "/live visibility must use canSeeGroup");
   assert.ok(body.includes("DEPLOYMENT_MODE"), "/live must short-circuit to visible in mono-tenant");

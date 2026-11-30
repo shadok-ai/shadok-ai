@@ -88,12 +88,15 @@ test("the spawn resolution carries the conversation, and refuses without it", ()
   const start = SRC.slice(SRC.indexOf('case "start": {'), SRC.indexOf('case "prompt"'));
   // A fresh guest spawn knows it from the frame; a resume reads it off the
   // stored row's own binding (invariant 1: the registry is the authority).
-  assert.match(start, /conversation: guestDir \?\? guestConversationKey\(storedRow\)/);
-  assert.match(start, /conversation: guestDir,/);
+  // `spawnConv` is the door's guest OR an agent-made conversation.
+  assert.match(start, /const spawnConv = guestDir \?\? agentConv;/);
+  assert.match(start, /conversation: spawnConv \?\? guestConversationKey\(storedRow\)/);
+  assert.match(start, /conversation: spawnConv,/);
   assert.equal((start.match(/if \((early)?[Ii]so(lation)?\.refusal\)/g) ?? []).length, 2);
   // The fourth is the web widget's door, which opens onto an external group
-  // or onto nothing.
-  assert.equal((start.match(/"guest-isolation"/g) ?? []).length, 4);
+  // or onto nothing; the last two refuse an agent-made conversation that has
+  // no session id to be named after, or no Unix user.
+  assert.equal((start.match(/"guest-isolation"/g) ?? []).length, 6);
 });
 
 test("a channel's own state and media follow its conversation", () => {
@@ -171,4 +174,31 @@ test("the three nature PARSERS all know `external` — the holes a review caught
     groups,
     /row\.nature === "private" \|\| row\.nature === "restricted" \|\| row\.nature === "public" \? row\.nature : undefined/,
   );
+});
+
+test("an agent spawned into an external group gets a conversation of its own, minted like a guest's", () => {
+  const start = SRC.slice(SRC.indexOf('case "start": {'), SRC.indexOf('case "prompt"'));
+  const mint = start.slice(start.indexOf("let agentConv"), start.indexOf("const spawnConv"));
+  // Fresh, non-door spawns only, and only where a wall can exist.
+  assert.match(mint, /if \(!resumed && !guestSetup && DEPLOYMENT_MODE === "multi-tenant"\)/);
+  assert.match(mint, /externalSpawnGroup\(\s*viewerFor\(me\)/);
+  assert.match(mint, /agentConv = agentConversationName\(id\)/);
+  // The sign-in is checked BEFORE the Unix user is minted: the account is named
+  // after a one-off session id, so a later refusal would leave it behind.
+  assert.ok(mint.indexOf("connectRefusal(planned.user)") < mint.indexOf("ensureExternalUser(extTarget, agentConv)"));
+  // Its folder is in its conversation's home, never a worktree of the repo.
+  assert.match(start, /\} else if \(agentConv\) \{\s*(\/\/[^\n]*\n\s*)*effectiveCwd = ensureGuestWorkDir\(agentStateHome\(earlyUser\), agentConv, earlyUser\)/);
+  assert.match(start, /if \(msg\.worktree && !resumed && !spawnConv && isGitRepo\(cwd\)\)/);
+  // It lands in the group it was minted for or not at all (invariant 24)…
+  assert.match(start, /if \(agentConv && agentGroupId !== /);
+  // …and the conversation is stored in the same upsert as the group, so every
+  // resume finds it.
+  const birth = start.slice(start.indexOf("...isolation.groupPatch,"));
+  assert.match(birth.slice(0, birth.indexOf("});")), /\.\.\.\(agentConv \? \{ conversation: agentConv \} : \{\}\)/);
+});
+
+test("/live says which group each agent landed in", () => {
+  const live = SRC.slice(SRC.indexOf('app.get("/live"'), SRC.indexOf('app.get("/usage"'));
+  assert.match(live, /\.\.\.groupOf\(s\.id\)/);
+  assert.match(live, /\.\.\.groupOf\(c\.sessionId\)/);
 });
