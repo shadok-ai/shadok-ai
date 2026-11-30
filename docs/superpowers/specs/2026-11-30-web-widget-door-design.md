@@ -1,8 +1,8 @@
 # Web widget: a chat box on a website as a door into an external group
 
 Design, drafted 2026-11-30 from a cockpit conversation with the operator and
-checked against the code as it was at `cd58f42`. Status: **draft, awaiting the
-operator's approval — nothing is built.** A fresh reader checked it against the
+checked against the code as it was at `cd58f42`. Status: **approved by the
+operator 2026-11-30 — nothing is built yet.** A fresh reader checked it against the
 code once; what that check changed is folded in below. Points the operator settled are
 marked **[OPERATOR]**; a call made here that the operator did not make is
 **[CALL]**; points deliberately left for later are **[LATER]**.
@@ -406,12 +406,23 @@ unread mark on the launcher when a reply arrives while the box is closed and
 the page is still open. It adds no dependency to the host page and touches no
 global beyond `shadokWidget`. A disabled or unknown widget draws nothing.
 
-### 10. The admin panel
+### 10. Doors are configured from the group [OPERATOR]
 
-A "Web widgets" entry, admin-only: the list, a form for the fields of decision
-1 (group and profile pickers reuse the door pickers and their refusals), the
-snippet with a copy button, on/off, delete. Unavailable on a mono-tenant or
-unmigrated instance, with the reason.
+A widget is set up **from its external group**, not from a global panel: the
+group's settings show its doors, and "Add a web widget" there creates one
+already pointed at that group. The form carries the remaining fields of
+decision 1 (the profile picker reuses the door picker and its refusals), the
+snippet with a copy button, on/off and delete. Admin-only. A group that is not
+external offers no widget, and a mono-tenant or unmigrated instance says why
+the feature is unavailable.
+
+An instance holds as many widgets as its admin creates **[OPERATOR]**; several
+may target one group, and then share that group's ceiling.
+
+The WhatsApp door stays what it is in this change — one linked number per
+instance, set up in its own panel. Several numbers, each with its own group,
+is the operator's next project and gets its own design **[LATER]**; when it
+lands, a group's doors list is where a number will be shown too.
 
 ## Room for signed identity [LATER]
 
