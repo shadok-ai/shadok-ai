@@ -1098,6 +1098,59 @@ from the phone's *Linked devices* list too.
   reconnects. The same happens when a stored session finds no library at boot,
   because nothing is ever installed without an admin's click.
 
+### Web widget (optional): a chat box on your site, one agent per visitor
+
+A website adds one script tag; a chat box appears; a visitor who writes in it
+gets an agent of their own in an **External** group of this instance — the
+WhatsApp door's idea, for the plain web. Customer support on a public site, or
+an assistant inside a product.
+
+**Set it up** from the External group's settings (the gear beside the group):
+*Add a web widget*, pick the profile visitors' agents run on, list the sites
+allowed to show the box, switch it on, and paste the snippet on the site:
+
+```html
+<script async src="https://your-cockpit.example/widget.js?id=wg_…"></script>
+```
+
+An instance holds as many widgets as you create. Several may open into one
+group, and then share its ceiling.
+
+**Who a visitor is.** Anonymous, and recognised by their browser: the
+conversation continues on that browser and that site, nowhere else. The site
+may pass a little context before the box opens —
+
+```js
+window.shadokWidget = { context: { email: "ada@example.org", name: "Ada", plan: "team" } };
+```
+
+— which is handed to the agent as what the site **claims**, never as an
+identity: a value in a page's JavaScript proves nothing.
+
+**What it costs, and its limits.** Nothing is created until the visitor sends
+a first message; then their conversation gets its own system account, like any
+conversation of an External group. Each widget has a ceiling — conversations
+held at once (200), new ones per hour (30), new ones per hour from one address
+(3) — and a refused visitor is told to come back later. Listing a site stops
+other sites from showing the box; it does not stop a program from writing to
+it, which is what the ceiling is for. There is no captcha: a program that
+changes address can fill an hour's allowance.
+
+**What a visitor sees and can do.** The agent's answers, and a question the
+agent asks on purpose (as buttons). Never a tool call, never what a member
+types to the agent from the cockpit, and never a permission prompt — those are
+declined for them. A message that starts with a command name reaches the agent
+as text. No attachments yet.
+
+**What the box cannot reach.** It is served by the cockpit's own host, so its
+page is sandboxed into an origin of its own: no cockpit cookie, no cockpit
+storage, and a socket that is not the cockpit's. The visitor's token is kept
+by the site's page — so a script running on that site can read that visitor's
+conversation, the same trust the site already has over what they type there.
+
+Needs the multi-tenant deployment (External groups do), and HTTPS on the sites
+that embed it.
+
 ### Running in Docker
 
 > Putting one instance online for someone else, on its own machine, behind a

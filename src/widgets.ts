@@ -7,6 +7,7 @@ import type { GuestLimits } from "./guest-admit.js";
 import type { Group } from "./groups.js";
 import { instanceKey } from "./paths.js";
 import { type GuestSetup, GUEST_SETUP_OFF, guestPatchFlow } from "./tg-guests.js";
+import { WIDGET_ID_RE } from "./web-guests.js";
 
 /**
  * Web widgets: a chat box a website embeds, as a door into an EXTERNAL group.
@@ -60,7 +61,7 @@ export const WIDGET_PER_ADDRESS = 3;
 export const WIDGET_RETENTION_DAYS = 30;
 export const WIDGET_ORIGINS_MAX = 20;
 
-export const WIDGET_ID_RE = /^wg_[0-9a-f]{24}$/;
+export { WIDGET_ID_RE };
 
 export function newWidgetId(): string {
   return "wg_" + randomBytes(12).toString("hex");
@@ -216,7 +217,7 @@ export function publicWidget(w: Widget): PublicWidget {
 /** The tag a site pastes, or null while the instance's public address is unknown. */
 export function widgetSnippet(origin: string | null, id: string): string | null {
   if (!origin || !WIDGET_ID_RE.test(id)) return null;
-  return `<script async src="${origin}/widget.js" data-widget="${id}"></script>`;
+  return `<script async src="${origin}/widget.js?id=${id}"></script>`;
 }
 
 export type WidgetFlow =

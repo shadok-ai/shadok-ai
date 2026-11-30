@@ -282,7 +282,7 @@ test("the cockpit is never shown the bookkeeping, and the snippet needs a public
   assert.equal(widgetSnippet(null, ID_A), null);
   assert.equal(
     widgetSnippet("https://cockpit.example", ID_A),
-    `<script async src="https://cockpit.example/widget.js" data-widget="${ID_A}"></script>`,
+    `<script async src="https://cockpit.example/widget.js?id=${ID_A}"></script>`,
   );
   assert.equal(widgetSnippet("https://cockpit.example", '"><script>'), null);
 });

@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Chat</title>
+<style nonce="__CSP_NONCE__">
+  :root { --accent: #2b6cb0; --ink: #1a202c; --soft: #f1f3f5; --line: #dfe3e8; --mute: #6b7280; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
+  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; background: var(--accent); color: #fff; font-weight: 600; }
+  header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header button { border: 0; background: transparent; color: #fff; font-size: 22px; line-height: 1; cursor: pointer; padding: 0 4px; }
+  #log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 86%; padding: 8px 12px; border-radius: 14px; overflow-wrap: anywhere; }
+  .msg.me { align-self: flex-end; background: var(--accent); color: #fff; white-space: pre-wrap; border-bottom-right-radius: 4px; }
+  .msg.them { align-self: flex-start; background: var(--soft); border-bottom-left-radius: 4px; }
+  .msg.them > :first-child { margin-top: 0; }
+  .msg.them > :last-child { margin-bottom: 0; }
+  .msg.them pre { overflow-x: auto; background: #e6e9ed; padding: 8px; border-radius: 8px; }
+  .msg.them code { font-size: 13px; }
+  .msg.them a { color: var(--accent); }
+  .note { align-self: center; max-width: 90%; text-align: center; color: var(--mute); font-size: 13px; }
+  .dots { align-self: flex-start; color: var(--mute); letter-spacing: 3px; }
+  .ask { align-self: stretch; border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .ask p { margin: 0 0 4px; font-weight: 600; white-space: pre-wrap; }
+  .ask button, .ask label { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 10px; font: inherit; cursor: pointer; }
+  .ask button:hover { border-color: var(--accent); }
+  .ask .go { align-self: flex-end; background: var(--accent); color: #fff; border-color: var(--accent); }
+  .ask input[type=text] { width: 100%; margin-top: 6px; }
+  #composer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
+  textarea, input[type=text] { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font: inherit; font-size: 16px; }
+  textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  #composer button { border: 0; border-radius: 10px; padding: 0 14px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  #composer button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<header><span id="title">Chat</span><button type="button" id="close" aria-label="Close">&times;</button></header>
+<div id="log" role="log" aria-live="polite"></div>
+<div id="composer"><textarea id="box" rows="1" maxlength="4000" placeholder="Type a message…" aria-label="Message"></textarea><button type="button" id="send">Send</button></div>
+<script nonce="__CSP_NONCE__" src="/widget/vendor/purify.js?v=__ASSET_V__"></script>
+<script nonce="__CSP_NONCE__" src="/widget/vendor/marked.js?v=__ASSET_V__"></script>
+<script nonce="__CSP_NONCE__">
+(function () {
+  "use strict";
+  var WIDGET = "__WIDGET_ID__";
+  var TICKET = "__WIDGET_TICKET__";
+  var SOCKET = "__WIDGET_WS__";
+  var ORIGINS = __WIDGET_ORIGINS__;
+  var $ = function (id) { return document.getElementById(id); };
+  var log = $("log"), box = $("box"), send = $("send");
+  var parentOrigin = null, token = null, context = null, page = null;
+  var ws = null, ready = false, busy = false, dots = null, ask = null, retry = 0, over = false, started = false;
+
+  function toParent(msg) {
+    msg.shadokWidget = 1;
+    // Before the handshake the parent's origin is unknown and an opaque frame
+    // cannot name itself either: only a contentless hello goes out to "*".
+    window.parent.postMessage(msg, parentOrigin || "*");
+  }
+  function scroll() { log.scrollTop = log.scrollHeight; }
+  function add(cls, fill) {
+    var el = document.createElement("div");
+    el.className = cls;
+    fill(el);
+    log.insertBefore(el, dots && dots.parentNode === log ? dots : null);
+    scroll();
+    return el;
+  }
+  function mine(text) { add("msg me", function (el) { el.textContent = text; }); }
+  function theirs(markdown) {
+    add("msg them", function (el) {
+      // The agent's Markdown derives from whatever it read: sanitised, or shown
+      // as plain text when the sanitiser did not load. Never raw HTML.
+      if (window.DOMPurify && window.marked) {
+        el.innerHTML = window.DOMPurify.sanitize(window.marked.parse(markdown), { FORBID_TAGS: ["style", "form", "input", "button", "iframe"], FORBID_ATTR: ["style"] });
+        var links = el.querySelectorAll("a[href]");
+        for (var i = 0; i < links.length; i++) { links[i].target = "_blank"; links[i].rel = "noopener noreferrer"; }
+      } else el.textContent = markdown;
+    });
+  }
+  function note(text) { add("note", function (el) { el.textContent = text; }); }
+  function working(on) {
+    busy = on;
+    send.disabled = on || !ready || over;
+    if (on && !dots) { dots = document.createElement("div"); dots.className = "dots"; dots.textContent = "•••"; log.appendChild(dots); scroll(); }
+    if (!on && dots) { dots.remove(); dots = null; }
+  }
+  function clearAsk() { if (ask) { ask.remove(); ask = null; } }
+  function answer(payload) { payload.type = "answer"; ws.send(JSON.stringify(payload)); clearAsk(); working(true); }
+  function showAsk(m) {
+    clearAsk();
+    working(false);
+    send.disabled = true;
+    ask = add("ask", function (el) {
+      var q = document.createElement("p");
+      q.textContent = m.question || "";
+      el.appendChild(q);
+      var picked = {};
+      (m.options || []).forEach(function (o) {
+        if (o.text) {
+          var wrap = document.createElement("label");
+          wrap.textContent = o.label;
+          var input = document.createElement("input");
+          input.type = "text";
+          input.maxLength = 1000;
+          input.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); answer({ n: o.n, text: input.value.trim() }); }
+          });
+          wrap.appendChild(input);
+          el.appendChild(wrap);
+          return;
+        }
+        if (m.multi) {
+          var lab = document.createElement("label");
+          var cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.addEventListener("change", function () { picked[o.n] = cb.checked; });
+          lab.appendChild(cb);
+          lab.appendChild(document.createTextNode(" " + o.label));
+          el.appendChild(lab);
+          return;
+        }
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = o.label;
+        b.addEventListener("click", function () { answer({ n: o.n }); });
+        el.appendChild(b);
+      });
+      if (m.multi) {
+        var go = document.createElement("button");
+        go.type = "button";
+        go.className = "go";
+        go.textContent = "Send";
+        go.addEventListener("click", function () {
+          answer({ ns: Object.keys(picked).filter(function (k) { return picked[k]; }).map(Number) });
+        });
+        el.appendChild(go);
+      }
+    });
+  }
+  function closedForGood(text) {
+    over = true;
+    ready = false;
+    send.disabled = true;
+    box.disabled = true;
+    if (text) note(text);
+  }
+
+  function connect() {
+    if (over) return;
+    ws = new WebSocket(SOCKET);
+    ws.addEventListener("open", function () {
+      ws.send(JSON.stringify({ type: "hello", widget: WIDGET, ticket: TICKET, token: token || undefined }));
+    });
+    ws.addEventListener("message", function (e) {
+      var m;
+      try { m = JSON.parse(e.data); } catch (x) { return; }
+      switch (m.type) {
+        case "ready":
+          ready = true;
+          retry = 0;
+          send.disabled = busy;
+          if (m.title) { $("title").textContent = m.title; document.title = m.title; }
+          if (m.placeholder) box.placeholder = m.placeholder;
+          if (m.accent) document.documentElement.style.setProperty("--accent", m.accent);
+          if (!started) { started = true; if (m.welcome) theirs(m.welcome); }
+          break;
+        case "token":
+          token = m.token;
+          toParent({ type: "token", token: m.token });
+          break;
+        case "history":
+          // A reconnect replays what is already on screen: drawn once.
+          if (log.querySelector(".msg.me")) break;
+          (m.turns || []).forEach(function (t) { if (t.role === "visitor") mine(t.text); else theirs(t.text); });
+          break;
+        case "working": working(true); break;
+        case "text": theirs(m.markdown || ""); toParent({ type: "unread" }); break;
+        case "echo": mine(m.text || ""); break;
+        case "done": working(false); clearAsk(); break;
+        case "dialog": showAsk(m); toParent({ type: "unread" }); break;
+        case "notice": note(m.text || ""); break;
+        case "reload": reloadOnce(); break;
+        case "closed": closedForGood("This chat is not available right now."); break;
+      }
+    });
+    ws.addEventListener("close", function () {
+      ready = false;
+      working(false);
+      send.disabled = true;
+      if (over) return;
+      retry = Math.min(retry + 1, 6);
+      setTimeout(connect, 1000 * Math.pow(2, retry - 1));
+    });
+  }
+  // The ticket this page carries expired or was issued to another address: a
+  // reload gets a fresh one. Counted in the fragment (no storage here), so a
+  // server that keeps refusing cannot spin the frame for ever.
+  function reloadOnce() {
+    var n = parseInt((location.hash.match(/r=(\d+)/) || [])[1] || "0", 10);
+    if (n >= 3) return closedForGood("This chat is not available right now.");
+    over = true;
+    location.hash = "r=" + (n + 1);
+    location.reload();
+  }
+
+  // Not a form element: the sandbox has no `allow-forms`, and a sandboxed frame does
+  // not even dispatch `submit` — the message would silently never leave.
+  function submitMessage() {
+    var text = box.value.trim();
+    if (!text || !ready || busy || over) return;
+    var msg = { type: "message", text: text };
+    if (context || page) {
+      msg.context = {};
+      for (var k in context || {}) msg.context[k] = context[k];
+      if (page) msg.context.page = page;
+    }
+    ws.send(JSON.stringify(msg));
+    mine(text);
+    box.value = "";
+    working(true);
+  }
+  send.addEventListener("click", submitMessage);
+  box.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitMessage(); }
+  });
+  $("close").addEventListener("click", function () { toParent({ type: "close" }); });
+
+  window.addEventListener("message", function (e) {
+    // Only the page that embeds us, and only if it is one of the widget's sites.
+    if (e.source !== window.parent || ORIGINS.indexOf(e.origin) < 0) return;
+    var m = e.data;
+    if (!m || m.shadokWidget !== 1) return;
+    if (m.type === "init") {
+      parentOrigin = e.origin;
+      if (typeof m.token === "string") token = m.token;
+      if (m.context && typeof m.context === "object") context = m.context;
+      if (typeof m.page === "string") page = m.page;
+      if (!ws) connect();
+    } else if (m.type === "context" && m.context && typeof m.context === "object") context = m.context;
+    else if (m.type === "shown") box.focus();
+  });
+  send.disabled = true;
+  toParent({ type: "hello" });
+})();
+</script>
+</body>
+</html>

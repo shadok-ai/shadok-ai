@@ -1,5 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { WIDGET_ID_RE } from "./widgets.js";
+
+/** A widget's public id. Defined here, the leaf, so this file imports nothing
+ *  of ours: it is read by the transcript classifier (`src/prompt-kind.ts`). */
+export const WIDGET_ID_RE = /^wg_[0-9a-f]{24}$/;
 
 /**
  * The web widget's guest rules, pure and dependency-free like
@@ -252,4 +255,60 @@ export function stripContextBlock(text: string): string {
     if (!/^[a-zA-Z0-9_]{1,32}: /.test(lines[i])) return text;
   }
   return text;
+}
+
+/** What the box may be told beyond the agent's own words. */
+export type WidgetNotice =
+  | "door-full"
+  | "pace-blocked"
+  | "error"
+  | "unresponsive"
+  | "ended"
+  | "busy"
+  | "too-fast"
+  | "too-long";
+
+/** The three occasions only this door has. The others are `guestNotice`'s
+ *  lines, so a visitor and a WhatsApp guest are told the same thing. */
+export function widgetOwnNotice(kind: "busy" | "too-fast" | "too-long"): string {
+  if (kind === "busy") return "I'm still answering — send that again once I'm done.";
+  if (kind === "too-fast") return "That's a lot of messages at once — give me a minute and send that again.";
+  return `That message is too long for me to take here (${WEB_MESSAGE_MAX} characters at most) — please send it in shorter pieces.`;
+}
+
+/**
+ * The widget conversations whose retention has run out — the ones to END,
+ * which erases them (account, home, files, secrets) and frees their place in
+ * the ceiling. Anonymous visitors mostly write once and never return; without
+ * this a door fills up in days and stays full.
+ *
+ * Deliberately narrow, because what it returns is deleted without anyone
+ * watching:
+ * - only a row carrying a web binding with a real `lastActiveAt` (written at
+ *   admission, so it is always there; a row without one is left alone, never
+ *   read as "infinitely old");
+ * - only when its widget — a tombstone counts — says how long to keep it. A
+ *   widget this instance has no record of at all decides nothing;
+ * - never a conversation running right now, and never one that carries a
+ *   schedule or a webhook: someone set it up to keep working.
+ */
+export function retentionDue<C extends { sessionId: string; web?: WebBinding | null }>(input: {
+  channels: readonly C[];
+  /** Days to keep, per widget id — tombstones included. */
+  retentionDays: (widget: string) => number | null;
+  /** Sessions with a schedule or a webhook, and sessions running now. */
+  keep: (sessionId: string) => boolean;
+  now: number;
+}): string[] {
+  const due: string[] = [];
+  for (const c of input.channels) {
+    const at = c.web?.lastActiveAt;
+    if (!c.web || typeof at !== "number" || !Number.isFinite(at) || at <= 0) continue;
+    const days = input.retentionDays(c.web.widget);
+    if (days === null || !(days > 0)) continue;
+    if (input.now - at <= days * 86_400_000) continue;
+    if (input.keep(c.sessionId)) continue;
+    due.push(c.sessionId);
+  }
+  return due;
 }

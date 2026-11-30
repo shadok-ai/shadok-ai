@@ -2,9 +2,11 @@
 
 Design, drafted 2026-11-30 from a cockpit conversation with the operator and
 checked against the code as it was at `cd58f42`. Status: **approved by the
-operator 2026-11-30. Step 1 (the record, its rules and the admin routes) and
-the server half of step 2 (the binding, the `widget` origin, admission) are
-built; nothing serves a visitor yet.** A fresh reader checked it against the
+operator 2026-11-30. Steps 1 to 3 are built: the record and its admin routes,
+the binding / origin / admission, the bridge, the visitor socket, the frame,
+the loader, the panel and retention. Step 5 was run in a
+real browser up to the agent's spawn; an agent actually answering a visitor has
+not been observed yet.** A fresh reader checked it against the
 code once; what that check changed is folded in below. Points the operator settled are
 marked **[OPERATOR]**; a call made here that the operator did not make is
 **[CALL]**; points deliberately left for later are **[LATER]**.
@@ -93,8 +95,12 @@ people come from. An admin creates it in the cockpit, points it at one
 **external** group and one profile, and copies a snippet:
 
 ```html
-<script async src="https://<instance host>/widget.js" data-widget="<widget id>"></script>
+<script async src="https://<instance host>/widget.js?id=<widget id>"></script>
 ```
+
+(The id rides in the URL, not in a `data-` attribute: the instance can then
+answer an empty script for a widget that is off, and stamp the loader with the
+widget's own labels, without a cross-origin request from the host page.)
 
 The script (the *loader*) draws a launcher button and, when opened, an iframe
 (the *frame*) served by the instance. The frame talks to the instance over a
@@ -404,8 +410,8 @@ window.shadokWidget = { context: { email: "ada@example.org", name: "Ada", plan: 
 
 ### 9. The loader
 
-`GET /widget.js`, public, short cache. It reads `data-widget` and its own
-`src` (which names the instance), draws the launcher, creates the frame on
+`GET /widget.js?id=…`, public, short cache. The instance stamps it with the
+widget's id and its own address. It draws the launcher, creates the frame on
 first open, keeps the token, forwards context, and exposes
 `window.shadokWidget.open()`, `.close()` and `.setContext()`. It shows an
 unread mark on the launcher when a reply arrives while the box is closed and

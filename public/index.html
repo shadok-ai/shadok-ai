@@ -1308,6 +1308,14 @@
   #groupPanelBody .gp-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
   #groupPanelBody .gp-row span { flex: 1; }
   /* Avatar toggle grid: one tile per person (create-group picker + group panel). */
+  #gpWidgets { margin-top: 18px; border-top: 1px solid var(--border, #333); padding-top: 12px; }
+  #gpWidgets h4 { margin: 0 0 6px; font-size: 13px; }
+  #gpWidgets .widget-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  #gpWidgets .widget-row .foot-note { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #gpWidgets .widget-field { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; font-size: 12px; }
+  #gpWidgets .widget-field.inline { flex-direction: row; align-items: center; }
+  #gpWidgets .widget-field input[type=text], #gpWidgets .widget-field input[type=number], #gpWidgets .widget-field textarea, #gpWidgets .widget-field select { font-size: 16px; }
+  #gpWidgets .widget-bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
   .member-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 12px; margin: 6px 0; }
   .member-tile { border: 0; background: none; padding: 6px 2px 4px; border-radius: 10px; cursor: pointer; color: inherit; font: inherit;
     display: flex; flex-direction: column; align-items: center; gap: 7px; transition: background .12s; }
@@ -14931,6 +14939,144 @@
     if (!me) { try { me = await (await fetch("/me")).json(); } catch { me = null; } }
     return (me && me.name) || null;
   }
+  /**
+   * The web widgets of an External group: a chat box a website embeds, each
+   * visitor getting an agent of their own in this group. Admin-only — a member
+   * gets a 403 from `/widgets` and the section simply does not appear.
+   */
+  async function renderGroupWidgets(body, g) {
+    let data = null;
+    try {
+      const r = await fetch("/widgets");
+      if (!r.ok) return;
+      data = await r.json();
+    } catch { return; }
+    const box = document.createElement("div");
+    box.id = "gpWidgets";
+    body.append(box);
+    const el = (tag, props, ...kids) => {
+      const n = Object.assign(document.createElement(tag), props || {});
+      n.append(...kids);
+      return n;
+    };
+    const paintWidgets = async () => {
+      box.textContent = "";
+      box.append(el("h4", { textContent: "Web widgets" }));
+      box.append(el("p", { className: "sec-note", textContent:
+        "A chat box on a website. Each visitor who writes gets an agent of their own in this group, sealed from the other visitors; you and the other members see every conversation here. Listing a site stops other sites from showing the box — it does not stop a program from writing to it, which is what the limits are for." }));
+      if (data.unavailable) {
+        box.append(el("p", { className: "sec-note warn", textContent: "Unavailable on this instance: " + data.unavailable }));
+        return;
+      }
+      const mine = (data.widgets || []).filter((w) => String(w.group) === String(g.id));
+      for (const w of mine) {
+        const row = el("div", { className: "widget-row" },
+          el("strong", { textContent: w.name }),
+          el("span", { className: "foot-note", textContent: (w.enabled ? "on" : "off") + " · " + ((w.origins || []).join(", ") || "no site yet") }));
+        const edit = el("button", { type: "button", textContent: "Edit" });
+        edit.addEventListener("click", () => widgetForm(w));
+        row.append(edit);
+        box.append(row);
+      }
+      const add = el("button", { type: "button", id: "gpWidgetAdd", textContent: "Add a web widget" });
+      add.addEventListener("click", () => widgetForm(null));
+      box.append(add);
+    };
+    const reloadWidgets = async () => {
+      try { data = await (await fetch("/widgets")).json(); } catch { /* keep what we have */ }
+      await paintWidgets();
+    };
+    const widgetForm = async (w) => {
+      box.textContent = "";
+      box.append(el("h4", { textContent: w ? "Web widget · " + w.name : "New web widget" }));
+      if (!profileCache || !profileCache.length) {
+        try { profileCache = await (await fetch("/profiles")).json(); } catch { profileCache = []; }
+      }
+      const warn = el("p", { className: "sec-note warn", hidden: true });
+      const field = (label, input, hint) => {
+        const wrap = el("label", { className: "widget-field" }, el("span", { textContent: label }), input);
+        if (hint) wrap.append(el("small", { className: "foot-note", textContent: hint }));
+        box.append(wrap);
+        return input;
+      };
+      const text = (value, max) => el("input", { type: "text", value: value || "", maxLength: max });
+      const num = (value, placeholder) => el("input", { type: "number", min: "1", value: value || "", placeholder: String(placeholder) });
+      const name = field("Name", text(w && w.name, 60), "For this list only.");
+      const profile = el("select");
+      profile.append(el("option", { value: "", textContent: "pick a profile…" }));
+      for (const p of profileCache) {
+        if (window.isManagedProfile && window.isManagedProfile(p.name)) continue;
+        profile.append(el("option", { value: p.name, textContent: p.name, selected: !!w && w.profile === p.name }));
+      }
+      field("Profile", profile, "What every visitor's agent is. It may carry no secret: every visitor runs the same one.");
+      const sites = field("Sites", el("textarea", { rows: 3, value: ((w && w.origins) || []).join("\n"), placeholder: "https://example.org" }),
+        "One per line, without a path. Only these sites can show the box.");
+      const title = field("Title", text(w && w.title, 60), "Shown at the top of the box.");
+      const welcome = field("Welcome line", text(w && w.welcome, 300), "Shown before the visitor writes. Costs nothing: no agent is started for it.");
+      const placeholder = field("Input hint", text(w && w.placeholder, 80));
+      const accent = field("Colour", el("input", { type: "color", value: (w && w.accent) || "#2b6cb0" }));
+      const live = field("Conversations held at once", num(w && w.limits && w.limits.live, 200), "Beyond it, a new visitor is told to come back later. Counted for the whole group.");
+      const perHour = field("New conversations per hour", num(w && w.limits && w.limits.perHour, 30));
+      const perAddress = field("New conversations per hour, per address", num(w && w.perAddress, 3));
+      const retention = field("Days kept without activity", num(w && w.retentionDays, 30), "After that a conversation is erased, files included, and its place is freed.");
+      const on = el("input", { type: "checkbox", checked: !!(w && w.enabled) });
+      box.append(el("label", { className: "widget-field inline" }, on, el("span", { textContent: " Open to visitors" })));
+      if (w && w.snippet) {
+        const snip = field("Paste this on the site", el("textarea", { rows: 2, readOnly: true, value: w.snippet }));
+        const copy = el("button", { type: "button", textContent: "Copy" });
+        copy.addEventListener("click", async () => { await copyText(snip.value); copy.textContent = "Copied"; });
+        box.append(copy);
+      } else if (w) {
+        box.append(el("p", { className: "sec-note", textContent: "The snippet appears once this cockpit has been opened from its public address." }));
+      }
+      box.append(warn);
+      const n = (input) => (input.value.trim() ? Number(input.value) : null);
+      const save = el("button", { type: "button", className: "primary", id: "gpWidgetSave", textContent: "Save widget" });
+      save.addEventListener("click", async () => {
+        save.disabled = true;
+        const payload = {
+          ...(w ? { id: w.id } : {}),
+          group: g.id,
+          name: name.value,
+          profile: profile.value,
+          origins: sites.value.split("\n").map((s) => s.trim()).filter(Boolean),
+          title: title.value, welcome: welcome.value, placeholder: placeholder.value, accent: accent.value,
+          limits: { live: n(live), perHour: n(perHour) },
+          perAddress: n(perAddress),
+          retentionDays: n(retention),
+          enabled: on.checked,
+        };
+        let failure = "";
+        try {
+          const res = await fetch("/widgets", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
+          if (!res.ok) failure = ((await res.json().catch(() => ({}))).error) || ("Request failed (" + res.status + ")");
+        } catch (e) { failure = "Network error: " + ((e && e.message) || e); }
+        save.disabled = false;
+        if (failure) { warn.textContent = failure; warn.hidden = false; return; }
+        await reloadWidgets();
+      });
+      const back = el("button", { type: "button", textContent: "Back" });
+      back.addEventListener("click", paintWidgets);
+      const bar = el("div", { className: "widget-bar" }, back, save);
+      if (w) {
+        const del = el("button", { type: "button", className: "danger", textContent: "Delete widget" });
+        del.addEventListener("click", async () => {
+          if (!confirm("Delete this widget?\n\nThe box stops working on every site that shows it. The conversations it opened stay in this group until they expire or you delete them.")) return;
+          let failure = "";
+          try {
+            const res = await fetch("/widgets/" + encodeURIComponent(w.id), { method: "DELETE" });
+            if (!res.ok) failure = ((await res.json().catch(() => ({}))).error) || ("Request failed (" + res.status + ")");
+          } catch (e) { failure = "Network error: " + ((e && e.message) || e); }
+          if (failure) { warn.textContent = failure; warn.hidden = false; return; }
+          await reloadWidgets();
+        });
+        bar.prepend(del);
+      }
+      box.append(bar);
+    };
+    await paintWidgets();
+  }
+
   // BEGIN group-panel
   /**
    * Does the open group panel hold member ticks the server has not been told
@@ -15079,6 +15225,8 @@
       body.append(grid);
       foot.append(pending, save);
       foot.hidden = false;
+      // The group's doors. Only an External group can be opened to a website.
+      if (g.nature === "external") renderGroupWidgets(body, g);
       return;
     }
     note("Anyone can see this — it is a label.");

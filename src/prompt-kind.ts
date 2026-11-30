@@ -2,6 +2,7 @@ import { isCronPrompt } from "./crons.js";
 import { isWebhookPrompt } from "./webhooks.js";
 import { isAgentPrompt } from "./kinship.js";
 import { stripPromptMeta, parsePromptMeta, hasPromptMeta, markPromptMeta } from "./promptmeta.js";
+import { stripContextBlock } from "./web-guests.js";
 import { stripLedgerBlock, hasLedgerBlock } from "./ledger.js";
 
 /** What a neutralised line is prefixed with. A visible backslash rather than an
@@ -113,9 +114,13 @@ export function classifyUserLine(e: any): UserLine {
   // but FIRST recover who spoke, so a replayed Telegram message shows its
   // sender instead of the generic "pilot".
   const meta = parsePromptMeta(bare);
+  // A website visitor's prompt may carry, right under the header, what the
+  // site claimed about them. It is the agent's to read and not part of what
+  // the visitor wrote, so it goes too — only there, and only when well formed.
+  const shown = stripPromptMeta(bare);
   return {
     kind: "prompt",
-    text: stripPromptMeta(bare),
+    text: meta?.platform === "widget" ? stripContextBlock(shown) : shown,
     ...(meta?.who ? { from: meta.who } : {}),
     ...(meta?.platform ? { origin: meta.platform } : {}),
   };

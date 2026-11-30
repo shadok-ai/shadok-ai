@@ -1004,6 +1004,57 @@ Plan: `docs/superpowers/plans/2026-11-24-whatsapp-media-questions.md`.
 - **An honest ending.** When the cockpit closes a guest's agent, the person is
   told once (`ended`) that their next message starts a new conversation.
 
+## The web widget (`src/widgets.ts`, `web-guests.ts`, `widget-bridge.ts`, `widget-page.ts`, `context/widget/`)
+
+A chat box a website embeds, as a third door into an External group. Same
+shape as the two bridges — a server-side bridge holds one loopback `/ws` socket
+per conversation, proving a per-process secret that yields the origin `widget`
+— with the site as where people come from. Design:
+`docs/superpowers/specs/2026-11-30-web-widget-door-design.md`.
+
+```
+host page ── loader.js ── iframe (frame.html, opaque origin)
+                              │  /widget/ws   (Origin: null, ticket in hello)
+                              ▼
+                       widget bridge ── /ws (x-shadok-widget-bridge) ── Live
+```
+
+- **The record** (`widgets.ts`): several widgets per instance, each naming an
+  External group, a profile, its sites, its ceilings. Written from the group's
+  panel. `widgetAsDoor` states it in the shared `GuestSetup` shape so
+  `guestPatchFlow` rules on the profile and on the instance's membership of the
+  group for every kind of door; its `others` list keeps the membership while
+  any door still needs the group.
+- **Who a visitor is** (`web-guests.ts`): a visitor id minted by the bridge and
+  accepted by the server's admission; the conversation is `web-<id>`, so the
+  external nature's per-conversation account, home, vault slice and erasure
+  apply unchanged. The token has no expiry and is revoked by the conversation:
+  honoured only while a row carries exactly its binding.
+- **Admission** stays in the `start` handler, as for the bridges: the bridge
+  names the widget, the candidate visitor and the client address, and is told
+  `ready` or a refusal. A widget adds a per-address count to the group's
+  ceiling.
+- **The frame** is served by the cockpit's host and sandboxed into an opaque
+  origin; a ticket bound to the client address ties its socket to a page we
+  served. Why each piece is there: invariant 86.
+- **Two socket servers** behind one upgrade router; the visitor socket shares
+  nothing with `/ws` but the heartbeat.
+
+Trade-offs taken: the token lives in the host page's storage (a script on that
+site can read its visitor's conversation); there is no captcha (a program that
+changes address can fill an hour's allowance); a message sent during a turn is
+refused rather than queued; attachments are not carried.
+
+**Retention** (`retentionDue`, `widgetRetentionSweep`): a conversation nobody
+— visitor or member — has written in for its widget's `retentionDays` is
+ended through the explicit close path, hourly, a few at a time, each one
+logged. Anonymous visitors mostly write once; without it the ceiling fills in
+days and the door stays shut.
+
+Not handled yet: an account minted for a visitor whose first spawn was then
+refused (the space not connected to Claude, say) has no channel row, so
+neither the ceiling nor retention sees it; it stays until the group is deleted.
+
 ## Profiles & secrets
 
 **Instance context** (`src/instance-context.ts`, design

@@ -3104,3 +3104,52 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
     Design: `docs/superpowers/specs/2026-11-26-external-groups-per-conversation-isolation-design.md`,
     decisions 4, 6 and 7 (step 4 of 5); the group tier is the amendment at the
     top of decision 6.
+
+86. **A page the cockpit's host serves to third parties lives in an origin of
+    its own — by header, not by attribute — and almost nothing works inside it
+    the way it does in the cockpit.** The web widget's chat frame
+    (`GET /widget/frame`) is served by the same host as the cockpit. Left
+    alone it would BE the cockpit's origin: an injection in a stranger-facing
+    page could read the cockpit's cookies and storage and open `/ws`. So it is
+    served with `Content-Security-Policy: sandbox allow-scripts …` and **no
+    `allow-same-origin`** (`widgetFrameCsp`, `src/widget-page.ts`), which
+    gives it an opaque origin whether it is embedded or opened directly. A
+    response header, because an iframe's `sandbox` attribute is the embedder's
+    to omit. Checked in a real browser: `self.origin` is `null`, storage and
+    cookies throw, the host page is unreachable, and the cockpit's `/ws`
+    refuses its socket.
+    What that costs, each found by trying it rather than by reading:
+    - **No storage.** The visitor's token cannot live in the frame. The
+      loader keeps it in the HOST page's storage and posts it to the frame
+      once, in answer to the frame's hello; the frame checks
+      `event.source === window.parent` and the sender's origin against the
+      widget's site list, the loader checks `event.source` (an opaque origin
+      cannot be named, so it must post to `"*"`).
+    - **No `fetch`, no module script.** From an opaque origin both are
+      cross-origin requests carrying `Origin: null`, which the global origin
+      guard refuses. Everything the frame runs is inline under the nonce or a
+      classic script from a public route registered BEFORE that guard.
+    - **No form.** Without `allow-forms` a sandboxed frame does not even
+      dispatch `submit`: the first message silently never left, with the send
+      button enabled and nothing in the console that the test was looking
+      for. The composer is a `div` and sends from a click and a key handler.
+    - **`'self'` means nothing reliable.** Sources are named by explicit host.
+    And `Origin: null` proves nothing: any site can build its own sandboxed
+    frame. `frame-ancestors` stops a browser from RENDERING ours elsewhere,
+    not a script from speaking the protocol — so the page is stamped with a
+    ticket bound to the client address it was served to (`signTicket`), and
+    the socket's `hello` must present it from that address. A page on another
+    site cannot read our frame's HTML, and a ticket its server fetched is
+    bound to that server. What remains is a program that fetches the page and
+    speaks for itself, which is what the admission ceiling bounds.
+    Two server-side consequences. The visitor socket is a SECOND socket
+    server: the `ws` library aborts any upgrade whose path is not its own, so
+    both are `noServer` behind one router, and `/ws` keeps its `verifyClient`
+    untouched (`test/widget-page.test.ts` pins both). And a permission prompt
+    is indistinguishable, in the server's `dialog` frame, from a question the
+    agent asked on purpose — so the bridge relays a question only when the
+    last tool call streamed is `AskUserQuestion`, and declines anything else
+    on the visitor's behalf rather than leave the agent wedged on a question
+    nobody will see.
+    Design: `docs/superpowers/specs/2026-11-30-web-widget-door-design.md`,
+    decisions 2, 3 and 5.

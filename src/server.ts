@@ -295,7 +295,9 @@ import {
 import { runPrivileged, TREE_OP_TIMEOUT_MS } from "./privileged.js";
 import { HOME_SKILLS_BASE, missingHomeSkillLinks, rewriteSkillsBase } from "./skill-paths.js";
 import { instanceKey } from "./paths.js";
-import { addressAdmitted, addressKey, webGuestWorkDirName } from "./web-guests.js";
+import { addressAdmitted, addressKey, cleanContext, contextBlock, retentionDue, signTicket, webGuestWorkDirName } from "./web-guests.js";
+import { type SocketLike, type WidgetBridge, startWidgetBridge } from "./widget-bridge.js";
+import { isWidgetSocketPath, renderWidgetFrame, renderWidgetLoader, widgetFrameCsp } from "./widget-page.js";
 import {
   loadWidgets,
   publicWidget,
@@ -305,6 +307,7 @@ import {
   widgetDoors,
   widgetOpen,
   widgetPerAddress,
+  widgetRetentionDays,
   widgetSnippet,
   widgetWriteFlow,
   withWidgetJoined,
@@ -2445,6 +2448,57 @@ app.use((req, res, next) => {
   if (requestHostOk(req)) return next();
   res.status(403).json({ error: hostRefusal(String(req.headers.host ?? "")) });
 });
+
+// ── The web widget's public pages ───────────────────────────────────────────
+// Registered BEFORE the origin guard and the password gate, on purpose: they
+// are what a THIRD-PARTY site loads (a script tag, an iframe), from visitors
+// with no account here. They read nothing of this instance beyond one
+// widget's public labels, and each answers 404 for a widget that is unknown,
+// off or deleted — the same answer for all three.
+const widgetTemplate = (name: string) => fs.readFileSync(path.join(__dirname, "..", "context", "widget", name), "utf8");
+const openWidgetOf = (id: unknown) =>
+  typeof id === "string" ? loadWidgets().find((w) => w.id === id && widgetOpen(w)) ?? null : null;
+/** This instance as the visitor's browser reaches it (scheme + host). */
+const requestBase = (req: express.Request, ws = false) => {
+  const sock = req.socket as { encrypted?: boolean; remoteAddress?: string };
+  const tls = requestIsHttps(!!sock.encrypted, sock.remoteAddress, req.headers);
+  return `${ws ? (tls ? "wss" : "ws") : tls ? "https" : "http"}://${req.headers.host}`;
+};
+
+app.get("/widget.js", (req, res) => {
+  res.type("application/javascript");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  const w = openWidgetOf(req.query.id);
+  // Not cached when closed: switching a widget on must not wait on a cache.
+  if (!w) return res.setHeader("Cache-Control", "no-store").send("/* this widget is not available */\n");
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.send(renderWidgetLoader(widgetTemplate("loader.js"), { widget: w, base: requestBase(req) }));
+});
+
+app.get("/widget/frame", (req, res) => {
+  const w = openWidgetOf(req.query.w);
+  if (!w) return res.status(404).type("text").send("not found");
+  const nonce = randomBytes(16).toString("base64");
+  res.setHeader("Content-Security-Policy", widgetFrameCsp({ nonce, origins: w.origins, socketOrigin: requestBase(req, true) }));
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.type("html").send(
+    renderWidgetFrame(widgetTemplate("frame.html"), {
+      nonce,
+      widget: w,
+      // Bound to the address this page is served to: a ticket another site's
+      // server fetched is useless in its visitors' browsers.
+      ticket: signTicket(signingSecret(), w.id, clientAddress(req.socket.remoteAddress, req.headers), Date.now()),
+      socketUrl: `${requestBase(req, true)}/widget/ws`,
+      version: OWN_VERSION,
+    }),
+  );
+});
+// The frame's two libraries, as public twins of `/vendor/…` (which sit behind
+// the gate; the frame has no cookie). Public packages, nothing more.
+app.get("/widget/vendor/marked.js", (_req, res) => res.sendFile(markedUmd, { dotfiles: "allow" }));
+app.get("/widget/vendor/purify.js", (_req, res) => res.sendFile(purifyDist, { dotfiles: "allow" }));
 
 // A browser from another origin has no business here — /login included, or a
 // third-party page could try passwords. Placed BEFORE everything else.
@@ -9186,8 +9240,13 @@ app.delete("/telegram/pairing", (req, res) => {
 });
 
 const server = http.createServer(app);
+// ONE upgrade router for two socket servers. The `ws` library aborts any
+// upgrade whose path is not its own, so two path-bound servers on one HTTP
+// server would kill each other's handshakes: both are `noServer`, and the
+// router below hands each upgrade to the one whose path it is. `/ws` keeps its
+// `verifyClient` exactly — and any other path still gets its 400 from it.
 const wss = new WebSocketServer({
-  server,
+  noServer: true,
   path: "/ws",
   // Require the auth cookie on the upgrade when a password is set (the browser
   // sends it automatically; the Telegram bridge sends the internal token).
@@ -9207,6 +9266,106 @@ wss.on("error", (err: NodeJS.ErrnoException) => {
 // "reconnecting"). Ping well under the common 60s window; a client that misses a
 // pong is dropped.
 startHeartbeat(wss, Number(process.env.SHADOK_WS_PING_MS ?? 25000));
+
+// ── The web widget's visitor socket ─────────────────────────────────────────
+// Public, outside the password gate, and NEVER `/ws`: it carries no cookie and
+// no account. Its page is sandboxed into an opaque origin, so a browser
+// presents exactly `Origin: null` — anything else (a real origin, none at all)
+// is not our frame. That proves nothing about WHO is calling; the ticket in
+// `hello` and the admission ceiling are what bound a stranger. `maxPayload`
+// because `ws` defaults to 100 MB, on a socket anyone can open.
+const widgetWss = new WebSocketServer({
+  noServer: true,
+  path: "/widget/ws",
+  maxPayload: 64 * 1024,
+  verifyClient: (info, cb) => cb(requestHostOk(info.req) && info.req.headers.origin === "null"),
+});
+widgetWss.on("error", (err) => console.error(`widget ws server error: ${err.message}`));
+startHeartbeat(widgetWss, Number(process.env.SHADOK_WS_PING_MS ?? 25000));
+server.on("upgrade", (req, socket, head) => {
+  const target = isWidgetSocketPath(req.url) ? widgetWss : wss;
+  target.handleUpgrade(req, socket, head, (ws) => target.emit("connection", ws, req));
+});
+
+/**
+ * End the widget conversations nobody has written in for their widget's
+ * `retentionDays` (`retentionDue`, src/web-guests.ts). Ending is the explicit
+ * close path, so each one is ERASED like a conversation closed by hand, and
+ * each is logged: this is the one place the instance deletes a stranger's
+ * conversation by itself.
+ *
+ * An unreadable channel list reads as empty, so it ends nothing; and no more
+ * than a handful go per pass — a wrong clock or a mis-set number then costs a
+ * few conversations before someone reads the log, never all of them at once.
+ */
+const WIDGET_RETENTION_BATCH = 20;
+async function widgetRetentionSweep(): Promise<void> {
+  const widgets = loadWidgets();
+  if (!widgets.length) return;
+  const scheduled = new Set([...loadCrons().map((c) => c.sessionId), ...loadWebhooks().map((w) => w.sessionId)]);
+  const due = retentionDue({
+    channels: loadChannels(),
+    retentionDays: (id) => {
+      const w = widgets.find((x) => x.id === id);
+      return w ? widgetRetentionDays(w) : null;
+    },
+    keep: (id) => scheduled.has(id) || sessions.get(id)?.busy === true,
+    now: Date.now(),
+  });
+  for (const id of due.slice(0, WIDGET_RETENTION_BATCH)) {
+    console.log(`widget: ${id.slice(0, 8)} — no activity past its retention: the conversation is ended and erased`);
+    await endChannel(id).catch((e) => console.log(`widget: ${id.slice(0, 8)} — could not be ended: ${(e as Error)?.message ?? e}`));
+  }
+  if (due.length > WIDGET_RETENTION_BATCH)
+    console.log(`widget: ${due.length - WIDGET_RETENTION_BATCH} more conversation(s) past retention wait for the next pass`);
+}
+
+/** Open visitor sockets per client address (`addressKey`). */
+const widgetSockets = new Map<string, number>();
+const WIDGET_SOCKETS_PER_ADDRESS = 10;
+let widgetBridgeRef: WidgetBridge | null = null;
+function widgetBridge(): WidgetBridge {
+  return (widgetBridgeRef ??= startWidgetBridge({
+    // A loopback socket per visitor, proving the widget bridge's secret: the
+    // server derives the `widget` origin and the door from the CONNECTION.
+    connect: () => {
+      const cookie = tgCookie();
+      return new WebSocket(`ws://127.0.0.1:${boundPort}/ws`, {
+        headers: { ...(cookie ? { cookie } : {}), "x-shadok-widget-bridge": WIDGET_BRIDGE_SECRET },
+      }) as unknown as SocketLike;
+    },
+    widgets: loadWidgets,
+    secret: signingSecret,
+    channels: { load: loadChannels, upsert: upsertChannel },
+    isExternalGroup: (id) => loadGroups().find((g) => g.id === id)?.nature === "external",
+    isLive: (id) => sessions.has(id),
+    history: (id) => {
+      const ch = loadChannels().find((c) => c.sessionId === id);
+      if (!ch?.cwd) return [];
+      const turns: { role: "visitor" | "agent"; text: string }[] = [];
+      for (const t of loadHistory(ch.cwd, id, channelStateHome(ch))) {
+        // The visitor's own words and the agent's text. An operator's prompt
+        // from the cockpit, a file card, a shell exchange: not theirs to see.
+        if (t.role === "assistant" && t.text.trim()) turns.push({ role: "agent", text: t.text });
+        else if (t.role === "user" && t.origin === "widget" && t.text.trim()) turns.push({ role: "visitor", text: t.text });
+      }
+      return turns.slice(-200);
+    },
+  }));
+}
+widgetWss.on("connection", (ws, req) => {
+  const address = clientAddress(req.socket.remoteAddress, req.headers);
+  const key = addressKey(address);
+  const open = widgetSockets.get(key) ?? 0;
+  if (open >= WIDGET_SOCKETS_PER_ADDRESS) return ws.close(1013, "too many connections");
+  widgetSockets.set(key, open + 1);
+  ws.on("close", () => {
+    const left = (widgetSockets.get(key) ?? 1) - 1;
+    if (left > 0) widgetSockets.set(key, left);
+    else widgetSockets.delete(key);
+  });
+  widgetBridge().accept(ws as unknown as SocketLike, address);
+});
 
 // ── Version / auto-update ───────────────────────────────────────────────────
 // The running server's own version (this is the managed install's package.json
@@ -10463,6 +10622,9 @@ type ClientMessage =
    *  author instead of an anonymous "pilot (elsewhere)". */
   | {
       type: "prompt"; text: string; force?: boolean; from?: string;
+      /** What a website claimed about its visitor. Read only on the widget
+       *  bridge's socket, cleaned again, and placed under the server's header. */
+      context?: unknown;
       /** This text is the TRANSCRIPTION of a voice message, not something the
        *  human typed. Surfaced in the context header so the agent reads it as
        *  speech rather than as typing — see context/pilot-prompt.md. */
@@ -14256,6 +14418,14 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           if ((origin === "web" || origin === "telegram" || origin === "whatsapp" || origin === "widget") && msg.voice !== true) {
             typedLanguages.note(session.id, text);
           }
+          // A member writing into a website visitor's conversation from the
+          // cockpit keeps it alive for retention, as the visitor's own
+          // messages do (the bridge stamps those). A cron or an agent does not:
+          // retention is about PEOPLE still using the conversation.
+          if (origin === "web") {
+            const row = loadChannels().find((c) => c.sessionId === session!.id);
+            if (row?.web) upsertChannel({ sessionId: row.sessionId, web: { ...row.web, lastActiveAt: Date.now() } });
+          }
           session.cronTurn = origin === "cron" && isCronPrompt(text);
           // The session's other clients see the prompt arrive — except a cron:
           // that is not someone speaking, and its text (the prompt PLUS its
@@ -14331,6 +14501,16 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
                 text,
                 promptMetaHeader(platform, new Date(), author, defaultTimeZone(), ref),
               );
+              // What the SITE claimed about a visitor, placed by the server
+              // directly under its own header — the one position the display
+              // strips it from. Believed (as a claim) only from the widget
+              // bridge, and cleaned again here: the bridge is not where a
+              // guarantee should live.
+              const claimed = origin === "widget" ? contextBlock(cleanContext(msg.context)) : "";
+              if (claimed) {
+                const nl = submitText.indexOf("\n");
+                submitText = submitText.slice(0, nl + 1) + claimed + submitText.slice(nl + 1);
+              }
             }
             // Push the ledger DELTA ahead of the message: rows changed since this
             // agent last saw the ledger, so it learns what siblings resolved /
@@ -15208,6 +15388,11 @@ server.listen(port, HOST, () => {
   gauge.startKeeper((l) => console.log(l));
   expiryTimer.unref();
   setTimeout(watchConnectedAccounts, 30_000).unref();
+  // Web widgets: end the visitors' conversations whose retention ran out —
+  // hourly, plus once a few minutes after boot. See widgetRetentionSweep.
+  const retentionTimer = setInterval(() => void widgetRetentionSweep().catch(() => {}), 3_600_000);
+  retentionTimer.unref();
+  setTimeout(() => void widgetRetentionSweep().catch(() => {}), 5 * 60_000).unref();
   // Reload indicator: re-evaluate every live agent's staleness once a minute and
   // push it when it changed — this is how a profile edit, a newly-seeded skill or
   // a freshly-installed `claude` reaches an idle agent's tab without any traffic

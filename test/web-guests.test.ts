@@ -8,6 +8,7 @@ import {
   findWebChannel,
   newVisitorId,
   readVisitorToken,
+  retentionDue,
   sameContext,
   signTicket,
   signVisitorToken,
@@ -158,4 +159,33 @@ test("the context block is stripped only where the server put it, and only when 
   assert.equal(stripContextBlock(open), open);
   // The visitor's own text after a real block is kept verbatim, block-like or not.
   assert.equal(stripContextBlock(block + block + "x"), block + "x");
+});
+
+test("retention ends only what it can prove is past its time", () => {
+  const DAY = 86_400_000;
+  const now = 100 * DAY;
+  const row = (id: string, widget: string, at: unknown) => ({ sessionId: id, web: { widget, visitor: V1, lastActiveAt: at as number } });
+  const due = retentionDue({
+    channels: [
+      row("old", W1, now - 31 * DAY),
+      row("fresh", W1, now - 29 * DAY),
+      row("edge", W1, now - 30 * DAY),
+      row("short", W2, now - 8 * DAY),
+      row("unknown-widget", "wg_" + "c".repeat(24), now - 400 * DAY),
+      row("no-time", W1, undefined),
+      row("zero-time", W1, 0),
+      row("nan-time", W1, Number.NaN),
+      row("scheduled", W1, now - 90 * DAY),
+      { sessionId: "not-a-visitor" },
+      { sessionId: "null-binding", web: null },
+    ],
+    retentionDays: (w) => (w === W1 ? 30 : w === W2 ? 7 : null),
+    keep: (id) => id === "scheduled",
+    now,
+  });
+  assert.deepEqual(due, ["old", "short"]);
+  // An unreadable channel list is an empty one: nothing is ended.
+  assert.deepEqual(retentionDue({ channels: [], retentionDays: () => 1, keep: () => false, now }), []);
+  // A widget whose number is nonsense decides nothing.
+  assert.deepEqual(retentionDue({ channels: [row("x", W1, 1)], retentionDays: () => 0, keep: () => false, now }), []);
 });
