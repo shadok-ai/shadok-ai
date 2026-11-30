@@ -147,14 +147,16 @@ export function tarCreateArgv(user: string | null, root: string, rel: string): {
 /**
  * Extract a tar from stdin into `root/rel`, as the agent's user, creating
  * `rel` first. The archive's dates are KEPT — that is what makes a seeded
- * "ten-day-old case" ten days old — and its owners never are. GNU tar already
+ * "ten-day-old case" ten days old — and its owners and mode bits never are
+ * (the umask applies: a setuid bit in the archive does not survive, which
+ * matters wherever this runs as root). GNU tar already
  * refuses members with a `..` and strips a leading `/`; the Unix user is what
  * guarantees the rest (an archive can only write where the agent could).
  */
 export function tarExtractArgv(user: string | null, root: string, rel: string): { cmd: string; argv: string[] } {
   return asUser(user, "sh", [
     "-c",
-    'mkdir -p -- "$1" && exec tar -x -f - --no-same-owner --no-overwrite-dir -C "$1"',
+    'mkdir -p -- "$1" && exec tar -x -f - --no-same-owner --no-same-permissions --no-overwrite-dir -C "$1"',
     "sh",
     `${root}/${rel}`,
   ]);

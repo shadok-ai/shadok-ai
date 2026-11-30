@@ -125,3 +125,28 @@ test("the routes are wired to the verdict, the agent's user, and the restricted-
   const sou = SRC.slice(SRC.indexOf("function sessionOsUser("), SRC.indexOf("function statForOfferAs("));
   assert.match(sou, /guestConversationKey\(ch\)/);
 });
+
+test("the transcript's TURNS are read with the agent's rights too, never root's", () => {
+  // The file is in the agent's writable HOME: a root read follows a symlink it
+  // planted to a neighbour's transcript, which parses perfectly (invariant 60).
+  const SRC = fs.readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+  const route = SRC.slice(SRC.indexOf('app.get("/agents/:id/transcript"'), SRC.indexOf('app.get("/agents/:id/files"'));
+  const turns = route.slice(route.indexOf('req.query.format === "turns"'), route.indexOf("// Otherwise the raw"));
+  assert.match(turns, /if \(!user\) return res\.json\(historyWithOffers\(loadHistory\(/, "root reads only where agents run as the server");
+  assert.match(turns, /readAsUserArgv\(user, transcriptFilePath\(/);
+  assert.match(turns, /historyFromRaw\(raw\)/);
+});
+
+test("historyFromRaw is loadHistory's parser, byte for byte", async () => {
+  const { historyFromRaw } = await import("../src/extract.js");
+  const raw = [
+    JSON.stringify({ type: "user", message: { role: "user", content: "hello" }, uuid: "u1", timestamp: "2026-11-30T10:00:00Z" }),
+    "not json",
+    JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "hi" }] }, uuid: "a1", timestamp: "2026-11-30T10:00:01Z" }),
+  ].join("\n");
+  assert.deepEqual(historyFromRaw(raw).map((t) => [t.role, t.text]), [["user", "hello"], ["assistant", "hi"]]);
+});
+
+test("a seed never keeps the archive's mode bits", () => {
+  assert.match(tarExtractArgv(null, "/r", ".").argv.join(" "), /--no-same-owner --no-same-permissions/);
+});

@@ -24,6 +24,7 @@ import {
   lastPromptAt,
   listSessions,
   loadHistory,
+  historyFromRaw,
   resumedTurnStart,
   transcriptFilePath,
   type TuiDialog,
@@ -10018,7 +10019,19 @@ app.get("/agents/:id/transcript", (req, res) => {
   const { ch, user } = t;
   const home = channelStateHome(ch);
   // `turns`: what the cockpit replays as the chat (files and drafts included).
-  if (req.query.format === "turns") return res.json(historyWithOffers(loadHistory(ch.cwd, ch.sessionId, home), ch.sessionId));
+  // Read with the AGENT's rights like the raw branch, then parsed here: the
+  // file sits in the agent's own writable HOME, and `loadHistory` reads as the
+  // server — root, in multi-tenant — so a symlink the agent put in its place
+  // would hand its creator a NEIGHBOUR's transcript, which parses perfectly
+  // (invariant 60).
+  if (req.query.format === "turns") {
+    if (!user) return res.json(historyWithOffers(loadHistory(ch.cwd, ch.sessionId, home), ch.sessionId));
+    const { cmd, argv } = readAsUserArgv(user, transcriptFilePath(ch.cwd, ch.sessionId, home));
+    return execFile(cmd, argv, { cwd: "/", encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 60_000 }, (err, raw) => {
+      if (err && !raw) return res.status(404).json({ error: "no transcript yet" });
+      res.json(historyWithOffers(historyFromRaw(raw), ch.sessionId));
+    });
+  }
   // Otherwise the raw `.jsonl`, every line: tool calls, results, usage. The
   // file lives in the agent's own writable HOME, so it is read with the agent's
   // rights — a symlink planted in its place reaches nothing the agent could not.

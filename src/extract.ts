@@ -465,6 +465,17 @@ export function loadHistory(cwd: string, sessionId: string, home: string = os.ho
   } catch {
     return [];
   }
+  return historyFromRaw(raw);
+}
+
+/**
+ * The turns of a transcript's TEXT — `loadHistory` without the file read, for a
+ * caller that must read the file with someone else's rights (the creator's
+ * `GET /agents/:id/transcript?format=turns` reads it as the agent's user:
+ * the file sits in the agent's writable HOME, so a root read would follow a
+ * symlink the agent planted to a neighbour's transcript).
+ */
+export function historyFromRaw(raw: string): HistoryTurn[] {
   const turns: HistoryTurn[] = [];
   // A hidden user prompt (cron / parent notification) was dropped and now
   // separates the next assistant turn from the previous one — so that turn must
