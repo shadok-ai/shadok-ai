@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sanitizeFolders, foldersForViewer, mergeFoldersPut, refileItems, channelFolder, MAX_FOLDER_DEPTH } from "../src/agent-folders.js";
+import { sanitizeFolders, foldersForViewer, mergeFoldersPut, refileItems, channelFolder, childSlot, MAX_FOLDER_DEPTH } from "../src/agent-folders.js";
+import { readFileSync } from "node:fs";
 import { mergeChannels } from "../src/channels.js";
 // @ts-ignore — plain ESM shared with the browser
 import { canMoveFolder, folderChildren, effectiveFolder, removeFolder, folderDepth, newFolderId, levelOrder, anchorsFromOrder } from "../public/agent-folders.js";
@@ -177,4 +178,40 @@ test("server: a folder's anchor is kept, validated, and cleared by a write that 
   assert.deepEqual(rows.map((f) => f.after), ["a:3f2c-11", undefined, undefined, "r:room_1"]);
   const next = mergeFoldersPut(rows, [{ id: "a", name: "a" }, { id: "d", name: "d", after: "f:a" }], new Set());
   assert.deepEqual(next.map((f) => [f.id, f.after]), [["a", undefined], ["d", "f:a"]]);
+});
+
+// ── A child agent is filed beside its parent ──
+const tree2 = sanitizeFolders([
+  { id: "fm", name: "in main", group: null },
+  { id: "fg", name: "in g", group: "g" },
+]);
+
+test("child slot: beside a parent at Main's root there is nothing to write", () => {
+  assert.deepEqual(childSlot({ group: null, folder: null }, undefined, true, tree2), {});
+  assert.deepEqual(childSlot(undefined, undefined, true, tree2), {});
+});
+
+test("child slot: the parent's folder and (cosmetic) group follow the child", () => {
+  assert.deepEqual(childSlot({ group: null, folder: "fm" }, undefined, true, tree2), { folder: "fm" });
+  assert.deepEqual(childSlot({ group: "g", folder: "fg" }, undefined, true, tree2), { group: "g", folder: "fg" });
+  assert.deepEqual(childSlot({ group: "main", folder: "fm" }, undefined, true, tree2), { folder: "fm" });
+});
+
+test("child slot: multi-tenant never borrows a group — only the isolation policy picks one", () => {
+  assert.deepEqual(childSlot({ group: "g", folder: "fg" }, undefined, false, tree2), {});
+  // The policy put the child in its parent's group: the folder follows.
+  assert.deepEqual(childSlot({ group: "g", folder: "fg" }, "g", false, tree2), { folder: "fg" });
+  // The policy put it elsewhere: a folder never shows outside its group.
+  assert.deepEqual(childSlot({ group: "g", folder: "fg" }, "h", false, tree2), {});
+});
+
+test("child slot: a stale folder id files nowhere", () => {
+  assert.deepEqual(childSlot({ group: null, folder: "gone" }, undefined, true, tree2), {});
+  assert.deepEqual(childSlot({ group: null, folder: "fg" }, undefined, true, tree2), {});
+});
+
+test("child slot is wired into the spawn's registry write, at birth only", () => {
+  const src = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+  assert.match(src, /initialSlot = childSlot\(/);
+  assert.match(src, /\.\.\.isolation\.groupPatch,[\s\S]{0,200}\.\.\.initialSlot,/);
 });

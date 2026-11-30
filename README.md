@@ -319,7 +319,10 @@ Enter to skip; you can add it later from the web UI).
   sit indented under it, and the ▾ count on its tab folds them away (folded, it
   carries the mood of what it hides — a child waiting for an answer still
   shows). Nothing is arranged by hand and nothing is stored: the tree follows
-  the link. It never overrides where you filed an agent, though — a child you
+  the link. An agent launched by another is **born beside it** — in its folder,
+  and in its group where groups are only an arrangement (on a multi-tenant
+  instance the group stays the isolation policy's choice) — so it shows up under
+  its parent instead of at the bottom of the list. It never overrides where you filed an agent, though — a child you
   put in another folder or group stays there, and when a parent is closed its
   children simply move up a level.
 - **Quota gauges + pace guard** — 5h and 7d subscription usage, with an
