@@ -465,10 +465,11 @@ Enter to skip; you can add it later from the web UI).
   never a message. Older `#agent=<session>&msg=<id>` links still open. A message
   older than the history shown, or a conversation that was closed, says so
   instead of opening somewhere else.
-- **Who wrote each message** — every bubble opens with a round chip instead of
-  a written name: the person's initials on their own colour (stable across
-  devices, the palette the agent tabs use), the Shadok for the agent and for the
-  cockpit's own messages. Hover it for the full name ("Ada · telegram"). Your
+- **Who wrote each message** — every bubble opens with a round chip: the
+  person's initials on their own colour (stable across devices, the palette the
+  agent tabs use), the Shadok for the agent and for the cockpit's own messages.
+  On the left (the agent, other people) the written name follows the chip
+  ("Ada · telegram"); your own prompts, on the right, show the chip alone. Your
   own chip uses your account's name, or a plain silhouette in a cockpit with no
   accounts.
 - **Run the command an agent asks you to** — when an agent writes `! cmd` for
