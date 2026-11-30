@@ -2,7 +2,8 @@
 
 Design, drafted 2026-11-30 from a cockpit conversation with the operator and
 checked against the code as it was at `cd58f42`. Status: **approved by the
-operator 2026-11-30 — nothing is built yet.** A fresh reader checked it against the
+operator 2026-11-30. Step 1 (the record, its rules and the admin routes) is
+built; nothing serves a visitor yet.** A fresh reader checked it against the
 code once; what that check changed is folded in below. Points the operator settled are
 marked **[OPERATOR]**; a call made here that the operator did not make is
 **[CALL]**; points deliberately left for later are **[LATER]**.
@@ -129,8 +130,10 @@ A widget is a third kind of door beside Telegram's and WhatsApp's, and the
 door rules are reused **where their shape fits** and widened where it does not —
 never forked:
 
-- `GuestSetup` assumes a Telegram mode (`guestsOpen` reads `mode`); a widget's
-  setup is its own type that the shared rules accept, not a faked `dm-only`.
+- `GuestSetup` assumes a Telegram mode (`guestsOpen` reads `mode`). A widget
+  keeps its own record and is stated in that shape only to be judged
+  (`widgetAsDoor`), the way the WhatsApp route already writes its door: a door
+  with no owner to protect is `dm-only`.
 - `guestEnableRefusal` and `guestGroupChoices` accept restricted groups; the
   widget's versions wrap them and keep external groups only.
 - `guestPatchFlow` knows ONE other door. It learns a list, and the Telegram and

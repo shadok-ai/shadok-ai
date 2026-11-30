@@ -295,6 +295,17 @@ import {
 import { runPrivileged, TREE_OP_TIMEOUT_MS } from "./privileged.js";
 import { HOME_SKILLS_BASE, missingHomeSkillLinks, rewriteSkillsBase } from "./skill-paths.js";
 import { instanceKey } from "./paths.js";
+import {
+  loadWidgets,
+  publicWidget,
+  saveWidgets,
+  widgetDeleteFlow,
+  widgetDoors,
+  widgetSnippet,
+  widgetWriteFlow,
+  withWidgetJoined,
+  type WidgetFlow,
+} from "./widgets.js";
 import { prefsFor, savePrefsFor } from "./user-prefs.js";
 import {
   peerFileFor,
@@ -8906,14 +8917,87 @@ app.put("/whatsapp/guests", (req, res) => {
     // WhatsApp has no owner to protect: its door is always `dm-only`.
     hasOwner: true,
     other: guestSetupForCwd(loadConfig(), cwd),
+    // The web widgets are doors too: a group one of them still targets keeps
+    // the instance as a member.
+    others: widgetDoors(loadWidgets()),
   });
   if (!flow.ok) return res.status(flow.status).json({ error: flow.error });
   saveGroups(flow.groups);
   setWaGuestSetupForCwd(loadConfig(), cwd, flow.setup);
+  if (flow.handOverTo !== undefined) saveWidgets(withWidgetJoined(loadWidgets(), flow.handOverTo));
   // The membership this door would have taken back stays for Telegram's: it
   // is now Telegram's to take back when IT closes.
   if (flow.handOver) setGuestSetupForCwd(loadConfig(), cwd, { ...guestSetupForCwd(loadConfig(), cwd), joined: true });
   res.json({ guests: waGuestSetupForCwd(loadConfig(), cwd) });
+});
+
+// ── Web widgets: the record (design 2026-11-30, decisions 1 and 10) ────────
+// A widget is a door into an EXTERNAL group, set up by an admin from that
+// group's panel. These routes only keep the RECORD: nothing serves a visitor
+// yet, so a widget saved here opens nothing until the socket and the frame
+// exist. Admin-only, and every write browser-only, like the two bridges' doors.
+
+function widgetFlowContext() {
+  const cwd = process.cwd();
+  const cfg = loadConfig();
+  return {
+    mode: DEPLOYMENT_MODE,
+    widgets: loadWidgets(),
+    groups: loadGroups(),
+    profileExists: (n: string) => !!getProfile(n),
+    profileSecrets: (n: string) => getProfile(n)?.secrets ?? [],
+    telegram: guestSetupForCwd(cfg, cwd),
+    whatsapp: waGuestSetupForCwd(cfg, cwd),
+    now: Date.now(),
+  };
+}
+
+/** Persist a settled flow. The groups go first: a widget saved open while the
+ *  instance is not yet a member would be a door whose every spawn is refused. */
+function applyWidgetFlow(flow: Extract<WidgetFlow, { ok: true }>): void {
+  const cwd = process.cwd();
+  saveGroups(flow.groups);
+  saveWidgets(flow.widgets);
+  if (flow.handOver === "telegram")
+    setGuestSetupForCwd(loadConfig(), cwd, { ...guestSetupForCwd(loadConfig(), cwd), joined: true });
+  if (flow.handOver === "whatsapp")
+    setWaGuestSetupForCwd(loadConfig(), cwd, { ...waGuestSetupForCwd(loadConfig(), cwd), joined: true });
+}
+
+function widgetView(w: Parameters<typeof publicWidget>[0]) {
+  return { ...publicWidget(w), snippet: widgetSnippet(loadPublicOrigin(), w.id) };
+}
+
+app.get("/widgets", (req, res) => {
+  if (!accountAdmin(req, res, false, "view or change the web widgets")) return;
+  res.json({
+    // Why the feature is unavailable here, or null. Stated rather than hidden:
+    // an empty list on a mono-tenant instance would read as "nothing set up".
+    unavailable: migratedIsolationRefusal(DEPLOYMENT_MODE, groupsMigrated),
+    widgets: loadWidgets().filter((w) => w.deleted === undefined).map(widgetView),
+  });
+});
+
+app.put("/widgets", (req, res) => {
+  if (!accountAdmin(req, res, true, "view or change the web widgets")) return;
+  const refusal = migratedIsolationRefusal(DEPLOYMENT_MODE, groupsMigrated);
+  if (refusal) return res.status(409).json({ error: refusal });
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const id = typeof b.id === "string" && b.id ? b.id : undefined;
+  const flow = widgetWriteFlow({ ...widgetFlowContext(), ...(id ? { id } : {}), want: b });
+  if (!flow.ok) return res.status(flow.status).json({ error: flow.error });
+  applyWidgetFlow(flow);
+  res.json({ widget: widgetView(flow.widget) });
+});
+
+// Deleting closes the door and keeps a tombstone; the conversations it opened
+// stay in the group for its members.
+app.delete("/widgets/:id", (req, res) => {
+  if (!accountAdmin(req, res, true, "view or change the web widgets")) return;
+  const flow = widgetDeleteFlow({ ...widgetFlowContext(), id: String(req.params.id) });
+  if (!flow.ok) return res.status(flow.status).json({ error: flow.error });
+  applyWidgetFlow(flow);
+  res.json({ ok: true });
 });
 
 const WA_FAKE_ACTIONS = ["scan", "drop", "goSilent", "removeFromPhone", "rotateQr", "ping", "offline", "online", "fatal", "deliver", "mapLid"] as const;
@@ -9025,10 +9109,13 @@ app.put("/telegram", async (req, res) => {
       hasOwner: loadTgOwner() !== null,
       // The instance's membership is shared with the WhatsApp door.
       other: waGuestSetupForCwd(loadConfig(), cwd),
+      // And with the web widgets (see `PUT /whatsapp/guests`).
+      others: widgetDoors(loadWidgets()),
     });
     if (!flow.ok) return res.status(flow.status).json({ error: flow.error });
     saveGroups(flow.groups);
     setGuestSetupForCwd(loadConfig(), cwd, flow.setup);
+    if (flow.handOverTo !== undefined) saveWidgets(withWidgetJoined(loadWidgets(), flow.handOverTo));
     if (flow.handOver) setWaGuestSetupForCwd(loadConfig(), cwd, { ...waGuestSetupForCwd(loadConfig(), cwd), joined: true });
     guestsChanged = true;
   }

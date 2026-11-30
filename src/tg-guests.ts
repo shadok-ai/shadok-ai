@@ -273,9 +273,17 @@ export function guestPatchFlow(input: {
    * flow is exactly what it was with one bridge.
    */
   other?: GuestSetup;
+  /**
+   * Any FURTHER doors beyond `other` — the web widgets, of which an instance
+   * holds as many as its admin creates (and, seen from a widget, the WhatsApp
+   * door). Same rule: a membership still needed by one of them is kept, and
+   * `handOverTo` is the index, in this list, of the door that inherits
+   * `joined`. `other` is asked first, so with no `others` nothing changes.
+   */
+  others?: readonly GuestSetup[];
 }):
   | { ok: false; status: number; error: string }
-  | { ok: true; setup: GuestSetup; groups: Group[]; handOver?: true } {
+  | { ok: true; setup: GuestSetup; groups: Group[]; handOver?: true; handOverTo?: number } {
   const want = normalizeGuestSetup(input.want);
   const error = guestEnableRefusal({
     mode: input.mode,
@@ -300,9 +308,16 @@ export function guestPatchFlow(input: {
   if (limits?.live || limits?.perHour) setup.limits = limits;
   const otherTarget = input.other && guestsOpen(normalizeGuestSetup(input.other)) ? input.other.group?.trim() || null : null;
   let handOver = false;
+  let handOverTo = -1;
   if (ours && ours !== target) {
     if (ours === otherTarget) handOver = true;
-    else groups = withInstanceMember(groups, ours, false);
+    else {
+      handOverTo = (input.others ?? []).findIndex((o) => {
+        const n = normalizeGuestSetup(o);
+        return guestsOpen(n) && n.group === ours;
+      });
+      if (handOverTo < 0) groups = withInstanceMember(groups, ours, false);
+    }
   }
   if (target) {
     if (target === ours) setup.joined = true;
@@ -314,7 +329,13 @@ export function guestPatchFlow(input: {
       }
     }
   }
-  return { ok: true, setup, groups, ...(handOver ? { handOver: true as const } : {}) };
+  return {
+    ok: true,
+    setup,
+    groups,
+    ...(handOver ? { handOver: true as const } : {}),
+    ...(handOverTo >= 0 ? { handOverTo } : {}),
+  };
 }
 
 /** What a `start` frame carrying the guest marker amounts to. */
