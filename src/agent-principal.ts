@@ -79,6 +79,8 @@ export function agentAccountName(sessionId: string): string {
  * door's configuration: an admin who re-points a door at another group must not
  * silently un-box the conversations that are already running.
  *
+ *  - a web binding (a website visitor, through a widget) is always a guest's,
+ *    for the reason a WhatsApp one is.
  *  - a WhatsApp binding is always a guest's. That transport has no owner and no
  *    operator side: "every DM is a guest's, including the admin's own".
  *  - a Telegram binding is a guest's when it is a DM (`threadId` absent and a
@@ -100,6 +102,7 @@ export function guestConversationOf(
   ch: {
     telegram?: { chatId: number; threadId?: number } | null;
     whatsapp?: { account: string; id: string } | null;
+    web?: { widget: string; visitor: string } | null;
     conversation?: string | null;
   } | null | undefined,
   dmOwner: number | null,
@@ -107,6 +110,10 @@ export function guestConversationOf(
   if (!ch) return null;
   if (isAgentConversation(ch.conversation)) return `ag:${ch.conversation}`;
   if (ch.whatsapp) return `wa:${ch.whatsapp.account}:${ch.whatsapp.id}`;
+  // A web binding is always a guest's, like a WhatsApp one: the widget has no
+  // owner and no operator side. Any binding at all boxes — a malformed one
+  // included, since un-boxing a stranger is the direction that costs a wall.
+  if (ch.web) return `web:${ch.web.widget}:${ch.web.visitor}`;
   const tg = ch.telegram;
   if (!tg || tg.threadId != null || !(tg.chatId > 0)) return null;
   return dmOwner !== null && tg.chatId === dmOwner ? null : `tg:${tg.chatId}`;

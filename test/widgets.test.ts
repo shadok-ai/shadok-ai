@@ -307,3 +307,16 @@ test("the routes are admin-only writes from a browser, and the bridge doors coun
   assert.equal(src.split("others: widgetDoors(loadWidgets())").length - 1, 2);
   assert.equal(src.split("saveWidgets(withWidgetJoined(loadWidgets(), flow.handOverTo))").length - 1, 2);
 });
+
+test("a widget's profile is a door profile: the secret seal reads the widgets too", async () => {
+  const fs = await import("node:fs");
+  const src = fs.readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+  const i = src.indexOf("function externalDoorProfiles()");
+  const body = src.slice(i, src.indexOf("\n}\n", i));
+  assert.match(body, /widgetDoors\(loadWidgets\(\)\.filter\(\(w\) => w\.deleted === undefined\)\)/);
+  assert.match(body, /\[guestSetupForCwd\(cfg, cwd\), waGuestSetupForCwd\(cfg, cwd\), \.\.\.widgets\]/);
+  assert.match(body, /nature === "external"\) out\.push\(profile\)/);
+  // What the loop reads off a widget: its group and profile, on or off.
+  const off: Widget = { id: ID_A, name: "Site", enabled: false, group: "g1", profile: "Helper", origins: [], createdAt: 1 };
+  assert.deepEqual([widgetAsDoor(off).group, widgetAsDoor(off).profile], ["g1", "Helper"]);
+});
