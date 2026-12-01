@@ -9242,13 +9242,9 @@ app.get("/widgets", (req, res) => {
 
 app.put("/widgets", (req, res) => {
   if (!accountAdmin(req, res, true, "view or change the web widgets")) return;
-  // Learn the public address HERE. The snippet is built from it, and the one
-  // place meant to teach it — the page's `/version` poll — never does: a
-  // same-origin GET carries no `Origin`, so `requestFromBrowser` is false for
-  // it. A write from the panel does carry one, and it is the request that
-  // returns the snippet: without this line a widget saved on an instance where
-  // nobody had created a webhook by hand came back with no tag to paste, and a
-  // hint ("open the cockpit from its public address") that did not help.
+  // Learn the public address HERE: the page's `/version` poll never teaches
+  // it (a same-origin GET carries no `Origin`), this write does, and it is the
+  // request that returns the snippet built from it.
   notePublicOrigin(req);
   const refusal = migratedIsolationRefusal(DEPLOYMENT_MODE, groupsMigrated);
   if (refusal) return res.status(409).json({ error: refusal });
