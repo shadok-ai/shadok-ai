@@ -3176,7 +3176,7 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
       report" and is judged on stdout (invariant 16). A setup script that
       exits non-zero did not set things up. Copying the guard's rule here
       would start agents in accounts whose preparation failed in silence.
-    - **A failure erases the account.** Refusing alone leaves a half-prepared
+    - **A failure closes the agent and erases the account.** Refusing alone leaves a half-prepared
       home for the retry to trip over, and one stranded Unix account per
       stranger for as long as the script is broken. Erasing makes the next
       message a fresh mint.
@@ -3185,6 +3185,15 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
       account at the next message, read it as an old conversation, and start
       an agent in it. And because the mark is only ever written at the mint,
       adding a script never runs it against people already talking.
+    - **It holds its agent's key, boxed.** The script first ran before the
+      spawn and could prepare files but nothing that belongs to an agent (a
+      schedule, a webhook): a session key is honoured only for a session the
+      server knows. It now runs once the agent and its channel exist, with
+      that agent's key, and `ready` waits for it. The trap in that move: a
+      door's guest is boxed by a binding its BRIDGE writes on `ready`, so for
+      the length of the script the registry describes an ordinary member of
+      the group — able to reach the other strangers' agents. `preparingSessions`
+      boxes the key to its own session until the script ends.
     The conversation's name is chosen by a stranger: it reaches the script in
     environment variables and is never spliced into the text the shell parses
     (`test/guest-init.test.ts` runs a real shell on a hostile name).

@@ -14969,13 +14969,13 @@
       const when = new Date(last.at).toLocaleString();
       return last.ok
         ? "Last run: ok, " + when + " (" + last.ms + " ms)."
-        : "Last run FAILED, " + when + " — " + (last.detail || "no detail") + ". That person got no agent; it runs again at their next message.";
+        : "Last run FAILED, " + when + " — " + (last.detail || "no detail") + ". That person's agent was closed; it runs again at their next message.";
     };
     const paintInit = () => {
       box.textContent = "";
       box.append(el("h4", { textContent: "First-run script" }));
       box.append(el("p", { className: "sec-note", textContent:
-        "A shell script run once for each new conversation of this group, before its agent starts: as that conversation's own user, in its own folder, with the secrets of the door's profile. The person's first message waits for it (" + data.timeoutSeconds + " s at most). If it fails, no agent is started, the account is erased and it runs again at their next message. People already talking are not affected." }));
+        "A shell script run once for each new conversation of this group, once its agent exists and before it is given the first message: as that conversation's own user, in its own folder, with the secrets of the door's profile and the agent's own key, so it can schedule a prompt or open a webhook for that agent. The person's first message waits for it (" + data.timeoutSeconds + " s at most). If it fails, the agent is closed, the account is erased and it runs again at their next message. People already talking are not affected." }));
       if (data.unavailable) {
         box.append(el("p", { className: "sec-note warn", textContent: "Unavailable on this instance: " + data.unavailable }));
         return;
@@ -14984,7 +14984,7 @@
         placeholder: "# sh — e.g.\nmkdir -p notes\nprintf '%s\\n' \"$SHADOK_GUEST_KEY\" > notes/who" });
       box.append(area);
       box.append(el("small", { className: "foot-note", textContent:
-        "Variables: SHADOK_GUEST_KEY (wa-<number>, tg-<id>, web-<id>), SHADOK_GUEST_DOOR (whatsapp, telegram, widget, agent), SHADOK_GUEST_DIR, SHADOK_GROUP_ID. A non-zero exit is a failure." }));
+        "Variables: SHADOK_GUEST_KEY (wa-<number>, tg-<id>, web-<id>), SHADOK_GUEST_DOOR (whatsapp, telegram, widget, agent), SHADOK_GUEST_DIR, SHADOK_GROUP_ID, and the agent's SHADOK_SESSION_ID, SHADOK_SESSION_KEY, SHADOK_PORT. A non-zero exit is a failure." }));
       const state = el("p", { className: "sec-note" + (data.last && !data.last.ok ? " warn" : ""), id: "gpInitLast",
         textContent: data.script ? lastRunLine(data.last) : "No script: a new conversation starts its agent at once." });
       box.append(state);

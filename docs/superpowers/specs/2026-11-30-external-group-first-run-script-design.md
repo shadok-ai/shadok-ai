@@ -25,9 +25,18 @@ safer, because the setup is the same program every time.
 One shell script per external group, written by an admin in the group's
 settings. For every **new conversation** of that group it runs once:
 
-- after the conversation's Unix account and its working directory exist;
-- after every refusal that costs nothing (ceiling, isolation, sign-in);
-- before anything is spawned in that directory.
+- after the conversation's Unix account, its working directory, its agent
+  and that agent's channel row exist;
+- before `ready` is sent — that is, before a bridge delivers the person's
+  first message to the agent.
+
+**Revised 2026-12-01 [OPERATOR].** The first version ran before the spawn. In
+use, the operator's setup also needed a webhook and a 9:00 schedule for the
+agent, and the script could create neither: a session key is honoured only for
+a session the server knows, and none existed yet. They stayed on the agent's
+first turn — the thing the script is there to keep free. The operator chose to
+move the single script after the agent's creation rather than add a second
+script or a declarative form.
 
 It runs with `sh -c`, as the conversation's own user (`setpriv` drop, the one
 an agent's spawn and a cron guard use), with the working directory as its cwd.
@@ -76,12 +85,27 @@ an agent's spawn and a cron guard use), with the working directory as its cwd.
 - `SHADOK_GUEST_DOOR` — `whatsapp`, `telegram`, `widget` or `agent`;
 - `SHADOK_GUEST_DIR` — the working directory (also its cwd);
 - `SHADOK_GROUP_ID`;
+- `SHADOK_SESSION_ID`, `SHADOK_SESSION_KEY`, `SHADOK_PORT` — the agent being
+  prepared, so the script can schedule a prompt or open a webhook for it;
 - the profile's secrets, by name;
 - `HOME`, `USER`, `LOGNAME` of the conversation's user, and an allow-list of
   the server's own variables (`PATH`, locale, proxy and CA settings).
 
-Not the session key, not the server's tokens, not what a website claimed about
+Not the server's tokens, not what a website claimed about
 a visitor (unverified, and the agent is told it in the prompt already).
+
+## The key is boxed while the script runs [CALL]
+
+A door's guest is boxed to its own session by a binding (`whatsapp`, `web`, a
+Telegram DM) that its bridge writes on `ready`. The script delays `ready`, so
+for up to a minute the registry would describe its agent as an ordinary member
+of the group, able to reach the other strangers' agents. The server therefore
+boxes the key to its own session for the length of the run. Consequence: the
+script can act on its agent (schedules, webhooks) and on nothing else; it
+cannot write the conversation's secrets, which need the binding to be named.
+
+On a failure the agent is closed first — which also drops whatever the script
+scheduled or opened — then the account is erased.
 
 ## Where it lives
 

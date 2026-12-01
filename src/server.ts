@@ -2166,7 +2166,7 @@ export function agentPrincipal(req: Caller): AgentPrincipal | null {
 
 /** The principal of a KNOWN session id (already authenticated, or not a caller at all). */
 function principalForSession(id: string): AgentPrincipal {
-  return resolveAgentPrincipal(
+  const p = resolveAgentPrincipal(
     id,
     loadChannels(),
     (name) => {
@@ -2176,6 +2176,9 @@ function principalForSession(id: string): AgentPrincipal {
     sessions.get(id)?.profile,
     loadTgOwner(),
   );
+  // An agent whose first-run script is running is a guest's whatever the
+  // registry says yet (`preparingSessions`).
+  return p.guest || !preparingSessions.has(id) ? p : { ...p, guest: `init:${id}` };
 }
 
 /**
@@ -2237,7 +2240,7 @@ function requestAgent(
   // A guest's agent is boxed to its own session (`guestConversationOf`), so it
   // reaches no sibling and no group-level resource — a media subdirectory
   // included, which is where the other guests' attachments live.
-  return { id, group: ch?.group ?? null, boxed: !!guestConversationOf(ch, loadTgOwner()) };
+  return { id, group: ch?.group ?? null, boxed: !!guestConversationOf(ch, loadTgOwner()) || preparingSessions.has(id) };
 }
 
 /** May this request act on (schedule for, read the files of) `targetId`? */
@@ -5466,6 +5469,18 @@ async function ensureExternalUser(
 }
 
 /**
+ * The agents whose first-run script is running right now. While it runs, the
+ * script holds its agent's key — and a door's guest is not yet boxed by the
+ * registry, because the binding that boxes it (`guestConversationOf`) is
+ * written by its bridge on `ready`, which the script is what delays. Without
+ * this, that key would speak for an ordinary member of the group for up to a
+ * minute: able to reach the other strangers' agents. With it, the key acts on
+ * its own session and nothing else, exactly as it will once the binding lands.
+ * In memory on purpose: it describes a child process of this server.
+ */
+const preparingSessions = new Set<string>();
+
+/**
  * Run the group's first-run script for a conversation that still owes one
  * (`src/guest-init.ts`) — after its account and its directory exist, before
  * anything is spawned in them.
@@ -5481,7 +5496,16 @@ async function ensureExternalUser(
 async function prepareConversation(
   g: Group,
   conversation: string,
-  run: { user: string; cwd: string; door: GuestInitDoor; profile: string | null },
+  run: {
+    user: string;
+    cwd: string;
+    door: GuestInitDoor;
+    profile: string | null;
+    /** The agent the script prepares the ground for. */
+    sessionId: string;
+    /** Close that agent — called on a failure, before its account is erased. */
+    closeAgent: () => Promise<unknown>;
+  },
 ): Promise<{ ok: true } | { ok: false; why: string }> {
   const row = externalUserRow(loadExternalUsers(), g.id, conversation);
   if (!row || row.init !== "pending") return { ok: true };
@@ -5503,6 +5527,7 @@ async function prepareConversation(
     conversation,
     door: run.door,
     dir: run.cwd,
+    session: { id: run.sessionId, port: String(boundPort || START_PORT), key: sessionKeyFor(run.sessionId) },
   });
   recordSecretAudit({
     action: "guest-init",
@@ -5515,17 +5540,11 @@ async function prepareConversation(
   });
   const cmd = guestInitCommand(run.user, cfg.script);
   const started = Date.now();
-  const outcome = await runInitScript({
-    cmd: cmd.cmd,
-    argv: cmd.argv,
-    cwd: run.cwd,
-    env,
-    // Before its agent exists, everything this Unix user runs IS the script.
-    killStragglers: () => {
-      const uid = uidOf(run.user);
-      return uid != null && uid !== 0 ? killProcessesOfUid(uid) : undefined;
-    },
-  });
+  // Boxed for the length of the run (`preparingSessions`).
+  preparingSessions.add(run.sessionId);
+  const outcome = await runInitScript({ cmd: cmd.cmd, argv: cmd.argv, cwd: run.cwd, env }).finally(() =>
+    preparingSessions.delete(run.sessionId),
+  );
   const ms = Date.now() - started;
   saveGuestInits(
     withInitRun(loadGuestInits(), g.id, {
@@ -5542,6 +5561,12 @@ async function prepareConversation(
     return { ok: true };
   }
   console.warn(`guests: first-run script FAILED for ${row.user} (${conversation}, group ${g.id.slice(0, 8)}) — ${outcome.detail}. No agent was started; the account is erased and the script runs again at this person's next message.`);
+  // The agent first — its process runs as the account about to be erased, and
+  // closing its channel is also what drops whatever the script scheduled or
+  // opened for it. Then the account: `endChannel` erases it only for a channel
+  // it can NAME, and a door's guest is named by a binding its bridge writes
+  // after `ready`, which this conversation never reached.
+  await run.closeAgent().catch(() => {});
   await retireConversationUser(row);
   return { ok: false, why: "this conversation could not be prepared" };
 }
@@ -14330,21 +14355,6 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             }
             const early = await connectRefusal(earlyUser);
             if (early) return fail(early.message, early.code, early.user);
-            // The group's first-run script, for a conversation that owes one.
-            // LAST of the refusals that cost nothing: a spawn that was going
-            // to be refused anyway must not have run it, and the next thing
-            // down is the agent itself.
-            const initGroup =
-              spawnConv && earlyUser ? loadGroups().find((x) => x.id === earlyIso.groupPatch.group) : undefined;
-            if (spawnConv && earlyUser && initGroup?.nature === "external") {
-              const prepared = await prepareConversation(initGroup, spawnConv, {
-                user: earlyUser,
-                cwd: effectiveCwd,
-                door: isWidgetBridge ? "widget" : isWhatsAppBridge ? "whatsapp" : guestSetup ? "telegram" : "agent",
-                profile: guestSetup ? guestSetup.profile : typeof msg.profile === "string" && msg.profile ? msg.profile : null,
-              });
-              if (!prepared.ok) return fail(prepared.why, GUEST_INIT_CODE);
-            }
           }
           announceStep("workspace");
           if (msg.worktree && !resumed && !spawnConv && isGitRepo(cwd)) {
@@ -14662,8 +14672,19 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             const turns = historyWithOffers(loadHistory(effectiveCwd, id, session.transcriptHome), id);
             if (turns.length) send({ type: "history", turns });
           }
-          send({
-            type: "ready",
+          // The group's first-run script, for a conversation that still owes
+          // one (`prepareConversation`). It runs once the agent AND its channel
+          // row exist — that is what lets it act for the agent with the agent's
+          // own key — and `ready` is held back until it has succeeded, because
+          // `ready` is what makes a bridge deliver the person's first message.
+          // Asked on a resume too: a server that stopped mid-script left the
+          // debt on disk, and the next message must settle it, not skip it.
+          const owedConv = spawnConv ?? guestConversationKey(storedRow);
+          const owedGroup = owedConv && dropUser && agentGroupId ? loadGroups().find((x) => x.id === agentGroupId) : undefined;
+          const initOwed =
+            !!owedConv && owedGroup?.nature === "external" && externalUserRow(loadExternalUsers(), owedGroup.id, owedConv)?.init === "pending";
+          const readyMsg = {
+            type: "ready" as const,
             instanceKey: instanceKey(),
             sessionId: id,
             preprompt: prepromptById.get(id) ?? [],
@@ -14671,7 +14692,8 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             staleAuto: AUTO_RELOAD,
             cwd: effectiveCwd,
             branch: worktree?.branch ?? null,
-          });
+          };
+          if (!initOwed) send(readyMsg);
           // Mirroring drops an agent into the (admin-owned) Telegram board, so
           // only an admin may enable it. A non-admin's `true` is DROPPED (not a
           // spawn failure — same spirit as a refused parent link); an explicit
@@ -14755,6 +14777,28 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             ...(agentConv ? { conversation: agentConv } : {}),
           });
           pendingCtx.delete(id);
+          if (initOwed && owedGroup && owedConv && dropUser) {
+            const live = session;
+            const prepared = await prepareConversation(owedGroup, owedConv, {
+              user: dropUser,
+              cwd: effectiveCwd,
+              door: isWidgetBridge ? "widget" : isWhatsAppBridge ? "whatsapp" : guestSetup ? "telegram" : "agent",
+              profile,
+              sessionId: id,
+              // The agent goes first, and without telling THIS client it was
+              // "stopped": to a bridge that word means someone closed the
+              // conversation, and what it must hear is the refusal below.
+              closeAgent: async () => {
+                live.clients.delete(ws);
+                await endChannel(id);
+              },
+            });
+            if (!prepared.ok) {
+              session = null;
+              return fail(prepared.why, GUEST_INIT_CODE);
+            }
+            send(readyMsg);
+          }
           send({ type: "tokens", tokens: tokenTotals(session) });
           send(profileMessage(session));
             if (session.contextPct !== null) send({ type: "context", pct: session.contextPct });
