@@ -3198,3 +3198,47 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
     environment variables and is never spliced into the text the shell parses
     (`test/guest-init.test.ts` runs a real shell on a hostile name).
     Design: `docs/superpowers/specs/2026-11-30-external-group-first-run-script-design.md`.
+
+<a id="inv-90"></a>
+
+88. **A version number a remote service checks is not configuration, it is a
+    THIRD PARTY's current state: read it from that service, on every attempt,
+    and never from anything pinned.** WhatsApp refuses a WhatsApp Web build it
+    no longer accepts with a `405` — on every connect, and on a fresh pairing
+    too. When it dropped the build `baileys` bundles (2026-12-01), two live
+    instances lost their link within five minutes of each other, on different
+    numbers, and no attempt could ever have succeeded again; the session, the
+    credentials, DNS, the socket to WhatsApp's own address, the worker and the
+    installed library's fingerprint were all verified fine. Nothing local was
+    wrong, and nothing local could have fixed it.
+    The library's own two answers were both the refused number. The build it
+    bundles is fixed at publication, and `fetchLatestBaileysVersion()` reads a
+    list hosted on GitHub that had gone stale with the same refusal — measured
+    on a live host, both returned `2.3000.1043857760` and both got the 405,
+    while `fetchLatestWaWebVersion()`, which reads WhatsApp's own `sw.js`,
+    returned `2.3000.1056665813` and was accepted. One source cannot lag behind
+    the service that enforces it: the service itself.
+    So `waWebVersion` (`src/wa-baileys.ts`) reads it **on every connect and
+    never caches it** — what is accepted changes under a link that is already
+    up, and the attempt after a refusal is the one that has to carry the new
+    number. It is **best effort by construction**: a library too old to have the
+    reader, a read that throws, one that times out (5 s, so a reconnect never
+    hangs on a slow third party) and one that hands back the bundled build all
+    fall back to the library's own, which is exactly what happened before this
+    existed. The fine point is that last case — the library swallows its own
+    transport failure and returns the BUNDLED build with `isLatest: false`, so
+    taking that value would look like a read that worked while announcing the
+    very number being refused. And the fallback is **always logged**: it is the
+    shape that was invisible for ten hours. `405` stays in the retried family on
+    purpose (`closeReasonOf`): it says nothing about the session, and the retry
+    is what picks up the build that works.
+    **The other half of the lesson is that none of it was diagnosable.**
+    `dispatch` logged one line per PHASE change, so the first close moved
+    `connected → reconnecting` and every failed attempt after it said nothing at
+    all. Ten hours of refusals left no trace anywhere but the sends that timed
+    out, and the status code — the one fact that names the cause — was never
+    written down on any instance. A close that changes no phase is now logged
+    with its reason and its detail. A state that is honest about its PHASE can
+    still be silent about the reason it is in it, and a retry loop with no trace
+    is indistinguishable from a dead one: when the status was finally read, it
+    took one reproduction against a throwaway session, not a code audit.
