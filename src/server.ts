@@ -325,8 +325,11 @@ import {
   guestInitEnv,
   guestInitOf,
   guestInitWriteFlow,
+  guestInitAccess,
+  guestInitRowOf,
   loadGuestInits,
   publicGuestInit,
+  stderrTail,
   runInitScript,
   saveGuestInits,
   withInitRun,
@@ -5546,13 +5549,21 @@ async function prepareConversation(
     preparingSessions.delete(run.sessionId),
   );
   const ms = Date.now() - started;
+  // What the script held is blanked from what is kept of its output.
+  const held = [...Object.values(secrets), env.SHADOK_SESSION_KEY];
+  const said = stderrTail(outcome.stderr, held);
+  const detail = outcome.ok ? "" : stderrTail(outcome.detail ?? "", held);
   saveGuestInits(
     withInitRun(loadGuestInits(), g.id, {
       at: Date.now(),
       ok: outcome.ok,
       conversation,
       ms,
-      ...(outcome.ok ? {} : { detail: outcome.detail }),
+      code: outcome.code,
+      door: run.door,
+      scriptAt: cfg.updatedAt,
+      ...(detail ? { detail } : {}),
+      ...(said ? { stderr: said } : {}),
     }),
   );
   if (outcome.ok) {
@@ -6299,37 +6310,78 @@ app.delete("/groups", async (req, res) => {
   res.status(r.status).json(r.body);
 });
 
+/**
+ * Who is reading or writing a group's first-run script (`guestInitAccess`):
+ * an admin in the browser, or an ADMIN-scope peer for a group it can see —
+ * never an agent's own key. Answers the refusal itself.
+ *
+ * The person's half stays `accountAdmin`, two-factor rule included. A peer is
+ * judged on its row alone: its scope is a grant made by name from the browser,
+ * and it must not depend on whether a cookie could have ridden along.
+ */
+function guestInitCaller(
+  req: Caller,
+  res: express.Response,
+  write: boolean,
+  group: string,
+): { name: string; via?: "peer" } | null {
+  const agent = !!agentPrincipal(req);
+  const prow = agent ? null : peerRow(req);
+  if (!agent && !prow) {
+    const me = accountAdmin(req, res, write, "view or change a group's first-run script");
+    return me ? { name: me.name } : null;
+  }
+  const scope = prow ? peerScope(prow) : null;
+  const g = loadGroups().find((x) => x.id === group);
+  const verdict = guestInitAccess({
+    write,
+    agent,
+    peerScope: scope,
+    peerSeesGroup: !!prow && !!g && canSeeGroup(g, viewerFor({ name: prow.name, role: scope === "admin" ? "admin" : "member" })),
+    adminPerson: false,
+    browser: false,
+  });
+  if (!verdict.ok) {
+    res.status(verdict.status).json({ error: verdict.error });
+    return null;
+  }
+  return { name: prow!.name, via: "peer" };
+}
+
 // The first-run script of an EXTERNAL group (`src/guest-init.ts`): run once
-// for each new conversation, as that conversation's Unix user, before its
-// agent exists. Admin-only, and the write is browser-only — it is a program
-// that will run with a profile's secrets, the same class as a guardrail.
+// for each new conversation, as that conversation's Unix user. It is a program
+// that will run with a profile's secrets, so who reaches it is `guestInitCaller`.
+// `?history=1` adds the earlier texts, which is what a rollback reads.
 app.get("/groups/init", (req, res) => {
-  if (!accountAdmin(req, res, false, "view or change a group's first-run script")) return;
   const group = String(req.query.group ?? "");
+  if (!guestInitCaller(req, res, false, group)) return;
   res.json({
     unavailable: migratedIsolationRefusal(DEPLOYMENT_MODE, groupsMigrated),
     timeoutSeconds: Math.round(GUEST_INIT_TIMEOUT_MS / 1000),
-    ...publicGuestInit(guestInitOf(loadGuestInits(), group)),
+    ...publicGuestInit(guestInitRowOf(loadGuestInits(), group), { history: req.query.history === "1" }),
   });
 });
 
 app.put("/groups/init", (req, res) => {
-  const me = accountAdmin(req, res, true, "view or change a group's first-run script");
-  if (!me) return;
   const b = (req.body ?? {}) as Record<string, unknown>;
+  const group = typeof b.group === "string" ? b.group : "";
+  const me = guestInitCaller(req, res, true, group);
+  if (!me) return;
   const flow = guestInitWriteFlow({
     list: loadGuestInits(),
     groups: loadGroups(),
     unavailable: migratedIsolationRefusal(DEPLOYMENT_MODE, groupsMigrated),
-    group: typeof b.group === "string" ? b.group : "",
+    group,
     script: b.script,
     by: me.name,
+    ...(me.via ? { via: me.via } : {}),
     now: Date.now(),
   });
   if (!flow.ok) return res.status(flow.status).json({ error: flow.error });
   saveGuestInits(flow.list);
-  console.log(`guests: first-run script of group ${String(b.group).slice(0, 8)} ${flow.init ? "written" : "removed"} by ${me.name}`);
-  res.json(publicGuestInit(flow.init));
+  // The replaced text is in the row's history; this line is who and when.
+  console.log(`guests: first-run script of group ${group.slice(0, 8)} ${flow.init ? "written" : "removed"} by ${me.via ? "peer " : ""}${me.name}`);
+  res.json(publicGuestInit(guestInitRowOf(flow.list, group)));
 });
 
 /**

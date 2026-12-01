@@ -1183,12 +1183,38 @@ secrets for the conversation.
   scheduled or opened goes with it, the account is erased, the person is asked
   to write again, and the script runs again at their next message. The panel shows the last run and why it failed; the
   server log has a `guests: first-run script FAILED` line.
+- **The last 20 runs are kept**, whatever text they ran: date, exit code,
+  duration and the last few lines of stderr — on a success too, because a
+  script that exits 0 after printing "skipped" prepared nothing. Values the
+  script held (the profile's secrets, its agent's key) are blanked from those
+  lines. stdout is not kept: have the script say what matters on stderr.
+- **Every write keeps the text it replaces** (the last 10, with who wrote each
+  and when). The panel lists them under *Earlier versions*; *Load* puts one
+  back in the box.
 - It applies to **new** conversations only. People already talking when you
   add or change the script are not affected.
 - An agent you start yourself in the group runs it too (door `agent`) — the
   way to try a script without a phone.
 - What the script reserves in another service is not released when the
   conversation is erased.
+
+**An agent maintaining the first-run script.** The script is read and written
+by an admin. In the browser that is a person; from an agent it is an
+**admin-scope peer** (`pilotctl --peer`), for a group that peer is a member
+of. An agent's own session key is refused, and so is a member or restricted
+peer — neither can even read it.
+
+```bash
+pilotctl group-script get <groupId> --peer B              # the text, who wrote it, the last run
+pilotctl group-script runs <groupId> --peer B             # the last 20 runs
+pilotctl group-script set <groupId> --file setup.sh --peer B   # or --stdin; an empty text removes it
+pilotctl group-script history <groupId> --peer B          # the earlier texts, newest first
+pilotctl group-script restore <groupId> 1 --peer B        # put the previous one back
+```
+
+Over HTTP: `GET /groups/init?group=<id>` (add `&history=1` for the earlier
+texts) and `PUT /groups/init {group, script}`, under `x-shadok-peer`. The
+answer carries the script and its runs, never a secret.
 
 ### Running in Docker
 
@@ -1653,6 +1679,11 @@ carries a **scope**, chosen when you invite:
   profile-prompt "<text>" --name <profile> --peer B`, i.e. `PUT
   /profiles/prompt` under its peer token — refused to any other scope). It may
   also mint a role, born with no secret.
+  It may also **read and rewrite an external group's first-run script**, for a
+  group it is a member of — see "An agent maintaining the first-run script".
+  That script runs with the door profile's secrets, so widening a peer to
+  `admin` hands it that much: do it for an agent you would let edit the script
+  in your own browser.
   What it still cannot do: manage accounts, invite or change peers, or edit a
   profile's guardrails (deny, allow, secrets, model). Those writes are
   browser-only, so no machine credential reaches them whatever its role.

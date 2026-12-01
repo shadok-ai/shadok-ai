@@ -149,11 +149,11 @@ export function parseArgs(argv) {
   const pos = [];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
-    if (a === "--worktree" || a === "--continue" || a === "--readonly" || a === "--force" || a === "--dry-run" || a === "--turns") flags[a.slice(2)] = true;
+    if (a === "--worktree" || a === "--continue" || a === "--readonly" || a === "--force" || a === "--dry-run" || a === "--turns" || a === "--stdin") flags[a.slice(2)] = true;
     else if (
       a === "--cwd" || a === "--resume" || a === "--timeout" || a === "--profile" || a === "--parent" ||
       a === "--name" || a === "--peer" || a === "--peer-url" || a === "--peer-token" || a === "--idle" || a === "--group" ||
-      a === "--out" || a === "--to"
+      a === "--out" || a === "--to" || a === "--file"
     ) flags[a.slice(2)] = rest[++i];
     // Repeatable: a Skill Factory skill the new agent is born with, `name` or `name@N`.
     else if (a === "--skill") (flags.skill ||= []).push(rest[++i]);
@@ -809,6 +809,64 @@ async function cmdProfilePrompt(text, flags) {
   return out;
 }
 
+/**
+ * The FIRST-RUN SCRIPT of an external group: what is stored, how its latest
+ * runs ended, and — for the one caller allowed — a new text.
+ *
+ * The server accepts this from an ADMIN-scope peer only, for a group that peer
+ * can see: run it with `--peer <alias>`. Your own session key is refused (an
+ * agent is a member), and so is a member or restricted peer.
+ *
+ *   get <group>                  the text, who wrote it and when, the last run
+ *   runs <group>                 the latest runs: date, exit code, duration, end of stderr
+ *   history <group>              the earlier texts, newest first (index 1 = the previous one)
+ *   set <group> --file F|--stdin a new text (an empty one removes the script)
+ *   restore <group> [n]          put earlier text n back (default 1)
+ *
+ * The text never travels in argv: `ps` shows argv machine-wide, and a script
+ * is long. Every write keeps the text it replaces, so `restore` undoes it.
+ */
+async function cmdGroupScript(action, group, extra, flags) {
+  if (!["get", "runs", "history", "set", "restore"].includes(action) || !group)
+    throw new Error("usage: pilotctl group-script <get|runs|history|set|restore> <groupId> [--file F|--stdin] [n] [--out FILE]");
+  const read = async (history) => {
+    const r = await fetch(`${httpBase()}/groups/init?group=${encodeURIComponent(group)}${history ? "&history=1" : ""}`, { headers: authHeaders() });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error ?? `HTTP ${r.status}`);
+    return out;
+  };
+  const write = async (script) => {
+    const r = await fetch(`${httpBase()}/groups/init`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ group, script }),
+    });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error ?? `HTTP ${r.status}`);
+    return { ok: true, updatedAt: out.updatedAt, by: out.by, bytes: Buffer.byteLength(out.script ?? ""), versions: out.versions };
+  };
+  if (action === "get") {
+    const d = await read(false);
+    const meta = { updatedAt: d.updatedAt, by: d.by, via: d.via, last: d.last, versions: d.versions };
+    if (flags.out) {
+      fs.writeFileSync(flags.out, d.script);
+      return { ...meta, out: flags.out, bytes: Buffer.byteLength(d.script) };
+    }
+    return { ...meta, script: d.script };
+  }
+  if (action === "runs") return { runs: (await read(false)).runs };
+  if (action === "history") return { history: (await read(true)).history };
+  if (action === "restore") {
+    const n = extra === undefined ? 1 : Number(extra);
+    const versions = (await read(true)).history ?? [];
+    if (!Number.isInteger(n) || n < 1 || n > versions.length)
+      throw new Error(`no earlier version ${extra ?? 1}: this group keeps ${versions.length}`);
+    return { restored: n, ...(await write(versions[n - 1].script)) };
+  }
+  if (!flags.file === !flags.stdin) throw new Error("give the new text with --file <path> or --stdin (one of them)");
+  return write(flags.file ? fs.readFileSync(flags.file, "utf8") : fs.readFileSync(0, "utf8"));
+}
+
 // Cross-group TALK: send another agent a one-way LETTER, the sanctioned
 // server-mediated channel (there is no native SendMessage). This is NOT a drive:
 // the recipient reads the message in its OWN context under its own guardrails,
@@ -865,10 +923,11 @@ async function cmdScreen(id, flags) {
 }
 
 const HELP =
-  "usage: pilotctl <spawn|prompt|dialog|choose|toggle|confirm|freetext|list|diff|transcript|files|stop|reap|set-parent|screen|profile-prompt|talk|talk-handle|peer> …\n" +
+  "usage: pilotctl <spawn|prompt|dialog|choose|toggle|confirm|freetext|list|diff|transcript|files|stop|reap|set-parent|screen|profile-prompt|group-script|talk|talk-handle|peer> …\n" +
   "       pilotctl transcript <id> [--turns] [--out FILE]   # an agent you created: its full transcript\n" +
   "       pilotctl files <ls|get|put> <id> [path|local] [--out DIR] [--to path]   # …and its folder\n" +
   "       pilotctl set-parent <id> <parent-id|none>   # re-link or detach an agent from its parent\n" +
+  "       pilotctl group-script <get|runs|history|set|restore> <groupId> [--file F|--stdin] [n] --peer <alias>   # an external group's first-run script (admin-scope peer)\n" +
   "       add --peer <alias> to any command to run it against another instance's agents\n" +
   "       pilotctl peer <add <alias> <url> <ticket> [--token]|list|rm <alias>>";
 
@@ -987,6 +1046,8 @@ export async function run(argv) {
       return cmdScreen(pos[0], flags);
     case "profile-prompt":
       return cmdProfilePrompt(pos[0], flags);
+    case "group-script":
+      return cmdGroupScript(pos[0], pos[1], pos[2], flags);
     case "talk":
       return cmdTalk(pos[0], pos[1]);
     case "talk-handle":

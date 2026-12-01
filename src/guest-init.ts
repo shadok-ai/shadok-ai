@@ -39,8 +39,10 @@ import { instanceKey } from "./paths.js";
  * - **A conversation whose script did not succeed has no agent.** A half
  *   prepared account is the one outcome nobody chose: the admission is refused,
  *   the account is erased, and the person's next message starts over.
- * - **Only the operator writes it.** It is stored beside the other door
- *   settings, root-owned, and reachable through an admin, browser-only route.
+ * - **Only an admin writes it.** It is stored beside the other door
+ *   settings, root-owned. A person writes it from the browser; the one machine
+ *   credential that may is an ADMIN-scope peer (`guestInitAccess`) — a grant a
+ *   person made by name. An agent's own key never reaches it.
  *
  * Everything here is pure except the store at the bottom, so the rules are
  * tested with no root, no account and no shell.
@@ -62,7 +64,12 @@ export { GUEST_INIT_CODE } from "./guest-admit.js";
  *  in the group themselves, which is also how a script is tried without a phone. */
 export type GuestInitDoor = "telegram" | "whatsapp" | "widget" | "agent";
 
-/** The outcome of the latest run, kept for the operator's panel. */
+/** How many runs a group keeps, newest first. */
+export const GUEST_INIT_RUNS_KEPT = 20;
+/** How many earlier texts a group keeps, newest first. */
+export const GUEST_INIT_HISTORY_KEPT = 10;
+
+/** The outcome of one run. */
 export interface GuestInitRun {
   at: number;
   ok: boolean;
@@ -71,16 +78,43 @@ export interface GuestInitRun {
   ms: number;
   /** Why it failed — first line of stderr, or the timeout. Absent on success. */
   detail?: string;
+  /** The exit code; null when it was killed or never started. Absent on a row
+   *  written before codes were kept. */
+  code?: number | null;
+  /** The last lines the script wrote to stderr (`stderrTail`). Kept on a
+   *  SUCCESS too: "exit 0, and it said it skipped everything" is the run a
+   *  maintainer most needs to see. */
+  stderr?: string;
+  door?: GuestInitDoor;
+  /** `updatedAt` of the text that ran, so a run is never read against a text
+   *  written after it. */
+  scriptAt?: number;
+}
+
+/** A text the script used to be. */
+export interface GuestInitVersion {
+  script: string;
+  updatedAt: number;
+  by: string;
+  via?: "peer";
 }
 
 export interface GuestInit {
   /** The external group this script belongs to. */
   group: string;
+  /** "" once removed, on a row kept for its history. */
   script: string;
   updatedAt: number;
-  /** The admin account that last wrote it. */
+  /** Who last wrote it: an admin account, or a peer when `via` says so. */
   by: string;
+  /** Present when a peer wrote it — an account and a peer may share a name. */
+  via?: "peer";
+  /** The latest run OF THE CURRENT TEXT (dropped when the text changes). */
   last?: GuestInitRun;
+  /** The latest runs whatever text they ran, newest first. */
+  runs?: GuestInitRun[];
+  /** The earlier texts, newest first — what makes a write undoable. */
+  history?: GuestInitVersion[];
 }
 
 /**
@@ -97,6 +131,8 @@ export function cleanInitScript(v: unknown): { ok: true; script: string } | { ok
   return { ok: true, script: script.trim() ? script : "" };
 }
 
+const DOORS: readonly string[] = ["telegram", "whatsapp", "widget", "agent"];
+
 function cleanRun(v: unknown): GuestInitRun | undefined {
   const r = (v ?? {}) as Record<string, unknown>;
   if (typeof r.at !== "number" || typeof r.ok !== "boolean" || typeof r.conversation !== "string") return undefined;
@@ -106,7 +142,28 @@ function cleanRun(v: unknown): GuestInitRun | undefined {
     conversation: r.conversation,
     ms: typeof r.ms === "number" ? r.ms : 0,
     ...(typeof r.detail === "string" && r.detail ? { detail: r.detail } : {}),
+    ...(typeof r.code === "number" || r.code === null ? { code: r.code as number | null } : {}),
+    ...(typeof r.stderr === "string" && r.stderr ? { stderr: r.stderr } : {}),
+    ...(typeof r.door === "string" && DOORS.includes(r.door) ? { door: r.door as GuestInitDoor } : {}),
+    ...(typeof r.scriptAt === "number" ? { scriptAt: r.scriptAt } : {}),
   };
+}
+
+function cleanVersions(v: unknown): GuestInitVersion[] {
+  if (!Array.isArray(v)) return [];
+  const out: GuestInitVersion[] = [];
+  for (const x of v) {
+    const r = (x ?? {}) as Record<string, unknown>;
+    const s = cleanInitScript(r.script);
+    if (!s.ok || !s.script) continue;
+    out.push({
+      script: s.script,
+      updatedAt: typeof r.updatedAt === "number" ? r.updatedAt : 0,
+      by: typeof r.by === "string" ? r.by : "",
+      ...(r.via === "peer" ? { via: "peer" as const } : {}),
+    });
+  }
+  return out.slice(0, GUEST_INIT_HISTORY_KEPT);
 }
 
 /** The store as read from disk: malformed rows are dropped, one row per group. */
@@ -118,22 +175,91 @@ export function normalizeGuestInits(raw: unknown): GuestInit[] {
     const r = (x ?? {}) as Record<string, unknown>;
     if (typeof r.group !== "string" || !r.group || seen.has(r.group)) continue;
     const s = cleanInitScript(r.script);
-    if (!s.ok || !s.script) continue;
+    if (!s.ok) continue;
+    const history = cleanVersions(r.history);
+    // A row with no text is kept only for what it can still give back.
+    if (!s.script && !history.length) continue;
     seen.add(r.group);
-    const last = cleanRun(r.last);
+    const last = s.script ? cleanRun(r.last) : undefined;
+    const runs = (Array.isArray(r.runs) ? r.runs : [])
+      .map(cleanRun)
+      .filter((x): x is GuestInitRun => !!x)
+      .slice(0, GUEST_INIT_RUNS_KEPT);
     out.push({
       group: r.group,
       script: s.script,
       updatedAt: typeof r.updatedAt === "number" ? r.updatedAt : 0,
       by: typeof r.by === "string" ? r.by : "",
+      ...(r.via === "peer" ? { via: "peer" as const } : {}),
       ...(last ? { last } : {}),
+      ...(runs.length ? { runs } : {}),
+      ...(history.length ? { history } : {}),
     });
   }
   return out;
 }
 
-export function guestInitOf(list: readonly GuestInit[], group: string): GuestInit | null {
+/** The group's row, whether or not it still has a script (its runs, its history). */
+export function guestInitRowOf(list: readonly GuestInit[], group: string): GuestInit | null {
   return list.find((x) => x.group === group) ?? null;
+}
+
+/**
+ * The group's SCRIPT, or null when it has none. A removed script leaves a row
+ * behind for its history; everything that asks "is there something to run"
+ * goes through here, so that row is never mistaken for a script.
+ */
+export function guestInitOf(list: readonly GuestInit[], group: string): GuestInit | null {
+  const row = guestInitRowOf(list, group);
+  return row?.script ? row : null;
+}
+
+/**
+ * Who may read or write a group's first-run script.
+ *
+ * It is a program that runs with a profile's secrets, so the rule is the
+ * narrowest that still lets an agent MAINTAIN one: an operator found that the
+ * agent keeping a script up to date could not see what was actually stored,
+ * and a stale text went unnoticed until someone looked at the panel.
+ *
+ * - A person: an admin; the write from the browser only (unchanged).
+ * - A peer (`pilotctl --peer`): only an ADMIN-scope one, and only for a group
+ *   it can see. That scope is a grant a person made by name, from the browser
+ *   — the same delegation that lets such a peer rewrite a profile's prompt.
+ *   The group wall has no admin override, for a peer as for a person.
+ * - An agent's own key: never. As an account an agent is a member, and a
+ *   stranger's agent in this very group holds such a key.
+ */
+export function guestInitAccess(input: {
+  write: boolean;
+  /** The request carries an agent's session key. */
+  agent: boolean;
+  /** The scope of the peer token it carries, or null when it carries none. */
+  peerScope: "admin" | "member" | "restricted" | null;
+  /** For a peer: the group exists and the peer can see it. */
+  peerSeesGroup: boolean;
+  /** For a person: holds the admin role. */
+  adminPerson: boolean;
+  /** For a person: a same-origin browser request. */
+  browser: boolean;
+}): { ok: true; via: "peer" | "person" } | { ok: false; status: number; error: string } {
+  const what = input.write ? "write" : "read";
+  if (input.agent)
+    return {
+      ok: false,
+      status: 403,
+      error: `an agent's own key cannot ${what} a group's first-run script: an admin does, in the browser or through an admin-scope peer (pilotctl --peer)`,
+    };
+  if (input.peerScope) {
+    if (input.peerScope !== "admin")
+      return { ok: false, status: 403, error: `only an admin-scope peer can ${what} a group's first-run script (this one is ${input.peerScope})` };
+    if (!input.peerSeesGroup)
+      return { ok: false, status: 403, error: "no such group, or this peer is not a member of it (an admin adds the peer's name to the group)" };
+    return { ok: true, via: "peer" };
+  }
+  if (!input.adminPerson) return { ok: false, status: 403, error: "only an admin can view or change a group's first-run script" };
+  if (input.write && !input.browser) return { ok: false, status: 403, error: "same-origin browser only" };
+  return { ok: true, via: "person" };
 }
 
 /**
@@ -151,6 +277,8 @@ export function guestInitWriteFlow(input: {
   group: string;
   script: unknown;
   by: string;
+  /** Set when a peer is the writer. */
+  via?: "peer";
   now: number;
 }): { ok: true; list: GuestInit[]; init: GuestInit | null } | { ok: false; status: number; error: string } {
   if (input.unavailable) return { ok: false, status: 409, error: input.unavailable };
@@ -161,8 +289,18 @@ export function guestInitWriteFlow(input: {
   const s = cleanInitScript(input.script);
   if (!s.ok) return { ok: false, status: 400, error: s.error };
   const rest = input.list.filter((x) => x.group !== input.group);
-  if (!s.script) return { ok: true, list: rest, init: null };
-  const prev = guestInitOf(input.list, input.group);
+  const prev = guestInitRowOf(input.list, input.group);
+  if (!s.script && !prev?.script) return { ok: true, list: [...input.list], init: null };
+  // The text being replaced goes to the history — a removal included, which is
+  // why the row outlives its script. Rewriting the same text is not a version.
+  const changed = prev?.script !== s.script;
+  const history =
+    changed && prev?.script
+      ? [
+          { script: prev.script, updatedAt: prev.updatedAt, by: prev.by, ...(prev.via ? { via: prev.via } : {}) },
+          ...(prev.history ?? []),
+        ].slice(0, GUEST_INIT_HISTORY_KEPT)
+      : (prev?.history ?? []);
   // The last run described the PREVIOUS text: showing "failed" under a script
   // that was just corrected would send the operator after a fixed fault.
   const init: GuestInit = {
@@ -170,14 +308,45 @@ export function guestInitWriteFlow(input: {
     script: s.script,
     updatedAt: input.now,
     by: input.by,
-    ...(prev?.last && prev.script === s.script ? { last: prev.last } : {}),
+    ...(input.via ? { via: input.via } : {}),
+    ...(prev?.last && !changed ? { last: prev.last } : {}),
+    ...(prev?.runs?.length ? { runs: prev.runs } : {}),
+    ...(history.length ? { history } : {}),
   };
-  return { ok: true, list: [...rest, init], init };
+  return { ok: true, list: [...rest, init], init: s.script ? init : null };
 }
 
 /** Record a run's outcome on its group's row (new array). */
 export function withInitRun(list: readonly GuestInit[], group: string, run: GuestInitRun): GuestInit[] {
-  return list.map((x) => (x.group === group ? { ...x, last: run } : x));
+  return list.map((x) => {
+    if (x.group !== group) return x;
+    const stamped = { ...run, scriptAt: run.scriptAt ?? x.updatedAt };
+    return { ...x, last: stamped, runs: [stamped, ...(x.runs ?? [])].slice(0, GUEST_INIT_RUNS_KEPT) };
+  });
+}
+
+/** How much of stderr a run keeps: a few lines, each cut short. */
+const STDERR_TAIL_LINES = 5;
+const STDERR_TAIL_COLS = 200;
+
+/**
+ * The end of what a script wrote to stderr, with every value in `secrets`
+ * blanked. A script is not supposed to print a credential, but it holds the
+ * profile's and its agent's key, and one `set -x` is enough: what is kept and
+ * shown must not be where they leak.
+ */
+export function stderrTail(stderr: string, secrets: readonly string[] = []): string {
+  let text = stderr;
+  // Longest first, so a value that contains another is blanked whole.
+  for (const v of [...secrets].filter((x) => x.length >= 6).sort((a, b) => b.length - a.length))
+    text = text.split(v).join("[redacted]");
+  return text
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => l)
+    .slice(-STDERR_TAIL_LINES)
+    .map((l) => (l.length > STDERR_TAIL_COLS ? l.slice(0, STDERR_TAIL_COLS) + "…" : l))
+    .join("\n");
 }
 
 /** Drop the rows of groups that no longer exist (new array). */
@@ -256,7 +425,7 @@ export function initOutcome(r: {
   return { ok: false, detail: `${what}${first ? `: ${first}` : ""}` };
 }
 
-/** How much of stderr is kept: the first line is all the panel shows. */
+/** How much of stderr is read; past it the rest of the output is dropped. */
 const STDERR_KEEP = 64 * 1024;
 
 /**
@@ -281,7 +450,7 @@ export function runInitScript(input: {
   env: Record<string, string>;
   timeoutMs?: number;
   killStragglers?: () => void | Promise<unknown>;
-}): Promise<{ ok: true } | { ok: false; detail: string }> {
+}): Promise<{ ok: boolean; detail?: string; code: number | null; stderr: string }> {
   const timeoutMs = input.timeoutMs ?? GUEST_INIT_TIMEOUT_MS;
   return new Promise((resolve) => {
     let stderr = "";
@@ -292,7 +461,9 @@ export function runInitScript(input: {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
-      resolve(initOutcome({ code, timedOut, spawnError, stderr, timeoutMs }));
+      const o = initOutcome({ code, timedOut, spawnError, stderr, timeoutMs });
+      // The RAW stderr: the caller knows which values to blank (`stderrTail`).
+      resolve({ ok: o.ok, ...(o.ok ? {} : { detail: o.detail }), code: timedOut ? null : code, stderr });
     };
     let child: ReturnType<typeof spawn>;
     try {
@@ -325,18 +496,34 @@ export function runInitScript(input: {
   });
 }
 
-/** What the panel is shown. The script itself is the operator's own text. */
-export function publicGuestInit(init: GuestInit | null): {
+/**
+ * What a reader is shown: the text, who wrote it, its runs. Never a secret —
+ * there is none on the row, and a run's stderr was blanked before it was kept.
+ * The earlier texts only on request (`history`): ten scripts is a lot to send
+ * to a panel that shows one.
+ */
+export function publicGuestInit(
+  init: GuestInit | null,
+  opts: { history?: boolean } = {},
+): {
   script: string;
   updatedAt: number | null;
   by: string | null;
+  via: "peer" | null;
   last: GuestInitRun | null;
+  runs: GuestInitRun[];
+  versions: number;
+  history?: GuestInitVersion[];
 } {
   return {
     script: init?.script ?? "",
     updatedAt: init?.updatedAt ?? null,
     by: init?.by || null,
-    last: init?.last ?? null,
+    via: init?.via ?? null,
+    last: (init?.script && init.last) || null,
+    runs: init?.runs ?? [],
+    versions: init?.history?.length ?? 0,
+    ...(opts.history ? { history: init?.history ?? [] } : {}),
   };
 }
 

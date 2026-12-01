@@ -1312,6 +1312,7 @@
   #gpInit h4 { margin: 0 0 6px; font-size: 13px; }
   #gpInit textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 16px; }
   #gpInit .widget-bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  #gpInit details { margin: 8px 0; font-size: 12px; }
   #gpWidgets { margin-top: 18px; border-top: 1px solid var(--border, #333); padding-top: 12px; }
   #gpWidgets h4 { margin: 0 0 6px; font-size: 13px; }
   #gpWidgets .widget-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
@@ -14952,7 +14953,7 @@
   async function renderGroupInit(body, g) {
     let data = null;
     try {
-      const r = await fetch("/groups/init?group=" + encodeURIComponent(g.id));
+      const r = await fetch("/groups/init?history=1&group=" + encodeURIComponent(g.id));
       if (!r.ok) return;
       data = await r.json();
     } catch { return; }
@@ -14988,6 +14989,21 @@
       const state = el("p", { className: "sec-note" + (data.last && !data.last.ok ? " warn" : ""), id: "gpInitLast",
         textContent: data.script ? lastRunLine(data.last) : "No script: a new conversation starts its agent at once." });
       box.append(state);
+      // An admin-scope peer can write this text too, so the panel says who
+      // last did, and gives back what it replaced.
+      if (data.by) box.append(el("p", { className: "sec-note", id: "gpInitBy", textContent:
+        "Last written by " + data.by + (data.via === "peer" ? " (an admin peer)" : "") + ", " + new Date(data.updatedAt).toLocaleString() + "." }));
+      if ((data.history || []).length) {
+        const old = el("details", { id: "gpInitHistory" }, el("summary", { textContent: "Earlier versions (" + data.history.length + ")" }));
+        data.history.forEach((v) => {
+          const load = el("button", { type: "button", textContent: "Load" });
+          load.addEventListener("click", () => { area.value = v.script; area.focus(); });
+          old.append(el("p", { className: "sec-note" },
+            new Date(v.updatedAt).toLocaleString() + ", " + (v.by || "unknown") + (v.via === "peer" ? " (an admin peer)" : "") + ", " + v.script.length + " characters ", load));
+        });
+        old.append(el("small", { className: "foot-note", textContent: "Load puts that text back in the box; Save script is what applies it." }));
+        box.append(old);
+      }
       const warn = el("p", { className: "sec-note warn", hidden: true });
       box.append(warn);
       const save = el("button", { type: "button", id: "gpInitSave", textContent: "Save script" });
@@ -15002,7 +15018,9 @@
           });
           const j = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(j.error || "could not save (" + r.status + ")");
-          data = Object.assign({}, data, j);
+          // The save answers without the earlier texts: read them again.
+          const again = await fetch("/groups/init?history=1&group=" + encodeURIComponent(g.id)).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+          data = Object.assign({}, data, j, again || {});
           paintInit();
         } catch (e) {
           warn.textContent = e.message;
