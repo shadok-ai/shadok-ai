@@ -9225,7 +9225,9 @@ function applyWidgetFlow(flow: Extract<WidgetFlow, { ok: true }>): void {
 }
 
 function widgetView(w: Parameters<typeof publicWidget>[0]) {
-  return { ...publicWidget(w), snippet: widgetSnippet(loadPublicOrigin(), w.id) };
+  // The address in MEMORY, not the file: it also carries `SHADOK_PUBLIC_URL`,
+  // which is never written down, and what `notePublicOrigin` learned a line ago.
+  return { ...publicWidget(w), snippet: widgetSnippet(publicOrigin, w.id) };
 }
 
 app.get("/widgets", (req, res) => {
@@ -9240,6 +9242,14 @@ app.get("/widgets", (req, res) => {
 
 app.put("/widgets", (req, res) => {
   if (!accountAdmin(req, res, true, "view or change the web widgets")) return;
+  // Learn the public address HERE. The snippet is built from it, and the one
+  // place meant to teach it — the page's `/version` poll — never does: a
+  // same-origin GET carries no `Origin`, so `requestFromBrowser` is false for
+  // it. A write from the panel does carry one, and it is the request that
+  // returns the snippet: without this line a widget saved on an instance where
+  // nobody had created a webhook by hand came back with no tag to paste, and a
+  // hint ("open the cockpit from its public address") that did not help.
+  notePublicOrigin(req);
   const refusal = migratedIsolationRefusal(DEPLOYMENT_MODE, groupsMigrated);
   if (refusal) return res.status(409).json({ error: refusal });
   const b = (req.body ?? {}) as Record<string, unknown>;
