@@ -67,7 +67,8 @@ export interface Peer {
    *    account or peer management). "Invite an agent like a user."
    *  - `admin` — a member that also carries the ADMIN role: it reads what only
    *    an admin reads and may rewrite a profile's system prompt from outside
-   *    (`PUT /profiles/prompt`). It still cannot mint or change accounts and
+   *    (`PUT /profiles/prompt`) and an external group's first-run script
+   *    (`guestInitAccess`). It still cannot mint or change accounts and
    *    peers, nor touch guardrails: those writes are browser-only, so no
    *    machine credential reaches them whatever its role.
    *
@@ -460,13 +461,16 @@ export function agentInvitePrompt(opts: {
     "every agent in the groups you belong to (the cockpit's public ones, plus any Private group a member added you to)";
   const accessLine =
     scope === "admin"
-      ? `You act as an ADMIN of that cockpit: you can see, drive and measure ${groupLine}, spawn more, read its usage, and rewrite a profile's system prompt. (Accounts, peers, group membership and a profile's guardrails — deny, allow, secrets, model — are changed by a person in its web UI, never by you.)`
+      ? `You act as an ADMIN of that cockpit: you can see, drive and measure ${groupLine}, spawn more, read its usage, rewrite a profile's system prompt, and read or rewrite the first-run script of an external group you belong to. (Accounts, peers, group membership and a profile's guardrails — deny, allow, secrets, model — are changed by a person in its web UI, never by you.)`
       : member
         ? `You act as a full member of that cockpit: you can see, drive and measure ${groupLine}, spawn more, and read its usage — everything a person you invite could. (You cannot manage its accounts, its peers or who belongs to a group — that stays with a person.)`
         : "You can only see and drive the agents you spawn there — nothing else on that cockpit.";
   const promptHint =
     scope === "admin"
-      ? ['  pilotctl profile-prompt "<text>" --name <profile> --peer host   # rewrite a profile\'s system prompt']
+      ? [
+          '  pilotctl profile-prompt "<text>" --name <profile> --peer host   # rewrite a profile\'s system prompt',
+          "  pilotctl group-script <get|runs|set|restore> <groupId> --peer host   # an external group's first-run script",
+        ]
       : [];
   const listHint = member
     ? "  pilotctl list   --peer host                     # every agent you can see"

@@ -71,9 +71,11 @@ an agent's spawn and a cron guard use), with the working directory as its cwd.
 8. **The conversation is data, never code.** Its name — a phone number, a
    visitor id — is chosen by a stranger. It reaches the script in environment
    variables and is never spliced into the text the shell parses.
-9. **Admin-only, and the write is browser-only.** The script is a program that
-   runs with a profile's secrets: the same class as a profile's guardrails. No
-   agent can reach the route.
+9. **Admin-only, and a person's write is browser-only.** The script is a
+   program that runs with a profile's secrets: the same class as a profile's
+   guardrails. No agent's own key can reach the route.
+   **Revised 2026-12-01 [OPERATOR]:** an admin-scope peer may read and write
+   it too — see "Read and written by an agent".
 10. **A member's own agent in the group runs it too [CALL]**, with
     `SHADOK_GUEST_DOOR=agent`. Such an agent is walled exactly like a
     stranger's, and it is how a script is tried without a phone.
@@ -107,6 +109,35 @@ cannot write the conversation's secrets, which need the binding to be named.
 On a failure the agent is closed first — which also drops whatever the script
 scheduled or opened — then the account is erased.
 
+## Read and written by an agent (2026-12-01)
+
+The agent that maintains a group's script could not see what was stored. A
+test group kept an old text that exited 0 while leaving the setup to the first
+turn, and nothing showed it until someone looked.
+
+- **Who [OPERATOR].** "An agent that is admin can; one with reduced rights
+  cannot." The request this came from proposed writes only on groups flagged
+  as test; the operator chose the simpler rule. **[CALL]** "An agent that is
+  admin" is an ADMIN-scope peer — the only machine credential that carries
+  the admin role, granted by a person, by name, from the browser. A local
+  agent's key stays a member's whatever its profile: every stranger's agent
+  in the group holds one. **[CALL]** Reduced rights means no read either: the
+  text is a program an operator may have put anything in.
+- **Only a group the peer can see [CALL].** The group wall has no admin
+  override for a person; it has none here.
+- **The latest 20 runs are kept [CALL]**: date, exit code, duration, door,
+  the conversation, and the last five lines of stderr (200 characters each),
+  on a success too. stdout is still not read.
+- **What the script held is blanked from those lines [CALL]** — the profile's
+  secrets and its agent's key. The script should not print them; one `set -x`
+  does.
+- **Every write keeps the text it replaces [CALL]**, the last 10 with author
+  and date. A rollback is a write of an earlier text (`pilotctl group-script
+  restore`, or *Load* in the panel), so it is itself undoable. Removing the
+  script keeps the row for that history.
+- **Unchanged:** when it runs, as whom, with what, the 60 seconds, the refusal
+  on a failure.
+
 ## Where it lives
 
 - `src/guest-init.ts` — the record, the write rule, the environment, the
@@ -125,4 +156,6 @@ scheduled or opened — then the account is erased.
 - A way to re-run the script for an existing conversation.
 - A cleanup script when a conversation is erased (what the first-run script
   reserved in another service is not released by erasing the account).
-- Notifying the admins on a failure beyond the server log and the panel.
+- Notifying the admins on a failure beyond the server log and the panel, or
+  when a peer rewrites a script.
+- Showing the kept runs in the panel (it shows the latest one).

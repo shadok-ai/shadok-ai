@@ -3194,6 +3194,15 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
       the length of the script the registry describes an ordinary member of
       the group — able to reach the other strangers' agents. `preparingSessions`
       boxes the key to its own session until the script ends.
+    - **Who may write it is one rule, and an agent's key is never in it.**
+      `guestInitAccess`: an admin in the browser, or an ADMIN-scope peer for a
+      group it can see. That peer is the only machine credential that reaches
+      this text, by an operator's decision — its scope is a grant a person made
+      by name. A local agent stays out whatever its profile: a stranger's
+      agent in this very group holds a session key too. Every write keeps the
+      text it replaces, and what is kept of a run's stderr has the values the
+      script held blanked — the read is given to a machine, so it must not be
+      where a secret leaks.
     The conversation's name is chosen by a stranger: it reaches the script in
     environment variables and is never spliced into the text the shell parses
     (`test/guest-init.test.ts` runs a real shell on a hostile name).

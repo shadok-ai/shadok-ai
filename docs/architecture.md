@@ -1106,8 +1106,23 @@ conversation before its agent exists. Design:
   account is erased (`retireConversationUser`), the spawn is refused with
   `GUEST_INIT_CODE`, and each bridge tells the person to write again. The last
   run is kept on the group's row for the panel.
-- **Who writes it.** `PUT /groups/init`, admin and browser-only; `GET` is
-  admin-only. Stored in `~/.shadok-ai/guest-init/<instance>.json`.
+- **Who reads and writes it.** `GET` / `PUT /groups/init`, behind
+  `guestInitCaller`: an admin (the write browser-only), or an ADMIN-scope peer
+  for a group it can see (`guestInitAccess`, pure). An agent's own key is
+  refused, and checked before any peer token the request also carries. It was
+  admin-in-the-browser only; the agent maintaining a script then had no way to
+  see what was actually stored, and a group pointing at a stale text exited 0
+  for an hour before anyone looked. The operator chose to open the write as
+  well, to the one machine credential a person grants by name.
+- **What is kept.** On the group's row in
+  `~/.shadok-ai/guest-init/<instance>.json`: `last` (the latest run of the
+  CURRENT text, what the panel shows), `runs` (the latest 20 whatever text
+  they ran, each stamped `scriptAt`), and `history` (the 10 texts before this
+  one, with their author). A removed script leaves its row behind for that
+  history — `guestInitOf` answers "is there something to run" and returns null
+  for it; `guestInitRowOf` is the row. A run keeps its exit code and
+  `stderrTail`: the last lines of stderr, with every value the script held
+  blanked, on a success too.
 
 Trade-off: the mark lives on disk rather than in memory because the gap it
 covers is a server that stopped mid-script — without it the next message would

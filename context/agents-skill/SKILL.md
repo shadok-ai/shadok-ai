@@ -35,6 +35,7 @@ and automatically starts the shadok-ai server when it is not running (port
 | `set-parent <id> <parent-id\|none>` | re-link an agent to a parent, or **detach** it with `none` (it then reports to nobody). The link is what makes the parent hear when the agent finishes, blocks or dies — set automatically at spawn, flipped here when a side task is done and you want it off a lead's back |
 | `screen <id>` | raw TUI screen (debug) |
 | `profile-prompt "<text>" [--name NAME] [--readonly]` | rewrites a profile's **system prompt**: your own by default; any of them (and creation with `--name`) under the lead profile. With `--peer X --name NAME`: a profile ON X, which X accepts only from an **admin**-scope peer |
+| `group-script <get\|runs\|history\|set\|restore> <groupId> [--file F\|--stdin] [n] --peer X` | the **first-run script** of an external group ON X: read what is stored, how its last runs ended (exit code, end of stderr), write a new text, or put an earlier one back. X accepts it only from an **admin**-scope peer that is a member of that group; your own key is refused |
 | `talk-handle` | prints **your own** handle — the "here is a handle to me" you share so another agent can send you a letter → `{handle}` |
 | `talk <handle> "message"` | sends a one-way **letter** to the agent that handle points to → `{ok, delivered}`. A letter, NOT a drive: it is read in the recipient's own context and you get no transcript back (see below) |
 
@@ -213,8 +214,12 @@ pilotctl reap --peer brasdroit1 --dry-run                             # what you
     account or peer management).
   - **admin** — a member that also sees every group on X and may rewrite a
     profile's system prompt there: `profile-prompt "<text>" --name <profile>
-    --peer X`. Accounts, peers and a profile's guardrails (deny, allow, secrets,
-    model) stay with a person in X's web UI — do not look for a way around it.
+    --peer X`. It may also read and rewrite the first-run script of an external
+    group it is a member of (`group-script`): read `runs` after a change — a
+    script that exits 0 without preparing anything looks fine everywhere else
+    — and `restore` if you broke it. Accounts, peers and a profile's guardrails
+    (deny, allow, secrets, model) stay with a person in X's web UI — do not
+    look for a way around it.
   X's admin can change your scope at any time without re-inviting you: your
   token stays valid, your open link is cut once, and the next command runs
   under the new scope. A `403` that names your access means ask them, not retry.
