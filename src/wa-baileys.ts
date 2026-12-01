@@ -28,6 +28,10 @@ const QR_LIB = "qrcode";
  * 408/428/503 → lost (retried with backoff), 403/440/411/500 → fatal (stopped
  * and said), anything else → error (retried).
  *
+ * `405` stays in the retried family on purpose: it is not about the session but
+ * about the WhatsApp Web build we announce, and every attempt reads a fresh one
+ * (`waWebVersion`) — so the retry is what picks up the build that works.
+ *
  * Fatal because retrying them every minute changes nothing or makes it worse:
  * 403 is WhatsApp refusing the account, 440 means the same number connected
  * elsewhere — two instances on one number would evict each other for ever —
@@ -69,6 +73,10 @@ export function closeDetailOf(statusCode: number | undefined): string | undefine
       return "WhatsApp reports a multi-device mismatch (411) — link the number again";
     case 500:
       return "WhatsApp reported a bad session or a stream error (500) — retry once, and link the number again if it comes back";
+    // Not a permanent stop, and the only one that says nothing about the
+    // session: it is the build number we announced that was refused.
+    case 405:
+      return "WhatsApp refused the client version (405) — it rejects the WhatsApp Web build announced on connect, not the session; the next attempt reads the build from web.whatsapp.com";
     default:
       return statusCode ? `status ${statusCode}` : undefined;
   }
@@ -185,10 +193,77 @@ interface Lib {
   useMultiFileAuthState(dir: string): Promise<{ state: LibAuthState; saveCreds: () => Promise<void> }>;
   Browsers: { ubuntu(b: string): unknown };
   downloadMediaMessage?: (m: unknown, type: "buffer", opts: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<Uint8Array>;
+  /** Reads the WhatsApp Web build from web.whatsapp.com itself. Optional: it
+   *  arrived in the library after the versions we first pinned, and its absence
+   *  must only mean "use the library's own". Read from its source: it answers
+   *  `isLatest: true` whenever the read SUCCEEDED (whether or not the build
+   *  differs from the bundled one), and on any failure it swallows the error
+   *  and hands back the bundled build with `isLatest: false`. */
+  fetchLatestWaWebVersion?: (o: Record<string, unknown>) => Promise<{ version?: unknown; isLatest?: boolean; error?: { message?: string } }>;
 }
 
 /** How long `stop()` waits for credential writes already under way. */
 const DRAIN_MS = 5_000;
+
+/** A reconnect must not hang on web.whatsapp.com being slow: past this, connect
+ *  with the library's own build rather than not at all. */
+const VERSION_READ_MS = 5_000;
+
+/** A local copy on purpose: `whatsapp.ts` exports one, and importing it here
+ *  would load the whole handle inside every transport worker. */
+function oneLine(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  return (m.split("\n")[0].trim() || "unknown error").slice(0, 200);
+}
+
+/**
+ * The WhatsApp Web build the socket announces, read from web.whatsapp.com.
+ *
+ * WhatsApp refuses a build it no longer accepts with `405` on EVERY connect, a
+ * fresh pairing included — so this is not a nicety: on 2026-12-01 two instances
+ * lost their link within five minutes of each other and no attempt could ever
+ * have succeeded again. Neither of the library's own answers helps there. The
+ * build it bundles is fixed at publication, and `fetchLatestBaileysVersion()`
+ * reads a list hosted on GitHub that lagged behind by the same refusal — both
+ * returned the number WhatsApp was rejecting. `fetchLatestWaWebVersion()` reads
+ * it from WhatsApp's own `sw.js`, the one source that cannot lag behind it.
+ *
+ * Best effort by construction: anything unexpected returns `undefined` and the
+ * library uses its own build, which is exactly what it did before this existed.
+ * The one thing never done quietly is the fallback — it is the shape that was
+ * invisible for ten hours, so it is always said.
+ */
+export async function waWebVersion(lib: Lib, log: (line: string) => void, timeoutMs = VERSION_READ_MS): Promise<number[] | undefined> {
+  const fallback = (why: string): undefined => {
+    log(`whatsapp: using the library's own client version (${why})`);
+    return undefined;
+  };
+  if (typeof lib.fetchLatestWaWebVersion !== "function") return fallback("this library cannot read WhatsApp's");
+  let r: { version?: unknown; isLatest?: boolean; error?: { message?: string } };
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    r = await Promise.race([
+      lib.fetchLatestWaWebVersion({}),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`web.whatsapp.com did not answer in ${timeoutMs / 1000}s`)), timeoutMs);
+      }),
+    ]);
+  } catch (e) {
+    return fallback(oneLine(e));
+  } finally {
+    // Always: a read that THREW leaves the timer armed, and a timer nobody
+    // clears is what keeps a loop alive after the work is done.
+    clearTimeout(timer);
+  }
+  // The library swallows its own transport failure and hands back the build it
+  // bundles with `isLatest: false` — the very number being refused, so taking
+  // it would look like a read that worked.
+  if (r?.isLatest === false) return fallback(r.error?.message ?? "web.whatsapp.com answered nothing usable");
+  const v = r?.version;
+  if (!Array.isArray(v) || v.length === 0 || !v.every((n) => Number.isInteger(n))) return fallback("WhatsApp announced no usable version");
+  log(`whatsapp: client version ${v.join(".")}, read from web.whatsapp.com`);
+  return v as number[];
+}
 
 /**
  * The transport over the library. Exported for its tests only.
@@ -203,7 +278,7 @@ const DRAIN_MS = 5_000;
  * contract an unlink relies on: after `stop()` + wipe the directory is empty
  * and STAYS empty, however long the library keeps a reference.
  */
-export function makeBaileysTransport(lib: Lib, sessionDir: string): WaTransport {
+export function makeBaileysTransport(lib: Lib, sessionDir: string, log: (line: string) => void = (l) => console.log(l)): WaTransport {
   let sock: LibSocket | null = null;
   let live = false;
   let writable = true;
@@ -233,12 +308,17 @@ export function makeBaileysTransport(lib: Lib, sessionDir: string): WaTransport 
           set: (data) => (writable ? track(state.keys.set(data)) : Promise.resolve()),
         },
       };
+      // Read on every connect, never cached: what WhatsApp accepts changes
+      // under a link that is already up, and the attempt after a refusal is
+      // the one that has to carry the new number.
+      const version = await waWebVersion(lib, log);
       const s = lib.default({
         auth,
         logger: SILENT_LOGGER,
         browser: lib.Browsers.ubuntu("Chrome"),
         syncFullHistory: false,
         markOnlineOnConnect: false,
+        ...(version ? { version } : {}),
       });
       sock = s;
       s.ev.on("creds.update", () => {

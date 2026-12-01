@@ -752,6 +752,19 @@ notice.
   library loads happens in a throwaway worker. No `process.on` handler is installed
   (a test locks that), so errors from anywhere else behave exactly as before.
   A worker does not contain a NATIVE crash; the boot breaker below does.
+- **The announced client version is read from WhatsApp, on every connect**
+  (`waWebVersion`, `src/wa-baileys.ts`). WhatsApp refuses a WhatsApp Web build it
+  no longer accepts with a `405`, on every connect and on a fresh pairing too —
+  so a build that goes stale takes the link down for good, and nothing local is
+  wrong. Neither of the library's own answers helps: the build it bundles is
+  fixed at publication, and `fetchLatestBaileysVersion()` reads a list hosted on
+  GitHub that went stale with the same refusal. `fetchLatestWaWebVersion()` reads
+  it from WhatsApp's own `sw.js`. Best effort by construction (a read that fails,
+  times out or hands back the bundled build falls back to the library's own, and
+  SAYS which), and never cached: what WhatsApp accepts can change under a link
+  that is already up, so the attempt after a refusal is the one that must carry
+  the new number. `405` therefore stays in the retried family — the retry is the
+  fix, not a loop for nothing.
 - **The state is a pure reducer** (`src/wa-link.ts`). Seven phases, one at a time:
   `unavailable` (the capability gate refuses) · `unlinked` · `installing` (the
   library is being fetched; `then` = link or resume) ·
