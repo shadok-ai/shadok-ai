@@ -1151,13 +1151,14 @@ conversation, the same trust the site already has over what they type there.
 Needs the multi-tenant deployment (External groups do), and HTTPS on the sites
 that embed it.
 
-### First-run script (optional): prepare a guest's account before its agent starts
+### First-run script (optional): prepare a guest's account before its agent's first message
 
 An **External** group can carry a shell script that runs once for each new
-conversation — a new WhatsApp number, Telegram user or site visitor — before
-that person's agent is started. Use it for whatever the agent should find in
-place: a folder layout, a file fetched from another service, an account
-reserved for this person. The agent's first turn is then only its answer.
+conversation — a new WhatsApp number, Telegram user or site visitor — once
+that person's agent exists and before it is given their first message. Use it
+for whatever the agent should find in place: a folder layout, a file fetched
+from another service, an account reserved for this person, a daily schedule or
+a webhook of its own. The agent's first turn is then only its answer.
 
 Write it in the External group's settings (*First-run script*). It runs with
 `sh`, as that conversation's own Unix user, in its own folder, with the secrets
@@ -1169,11 +1170,18 @@ of the door's profile, and it is given:
 | `SHADOK_GUEST_DOOR` | `whatsapp`, `telegram`, `widget`, or `agent` |
 | `SHADOK_GUEST_DIR` | the conversation's folder (also the working directory) |
 | `SHADOK_GROUP_ID` | the group |
+| `SHADOK_SESSION_ID`, `SHADOK_SESSION_KEY`, `SHADOK_PORT` | the agent being prepared: what the scheduler and webhook scripts read |
+
+The key is that agent's own and reaches nothing else: the script can schedule
+a prompt or open a webhook **for its agent**, the way the agent would — with
+the scheduler skill's `schedule.mjs` / `webhook.mjs`, or `POST /crons` and
+`POST /webhooks` with the `x-shadok-session-key` header. It cannot store
+secrets for the conversation.
 
 - The person's first message waits for it: 60 seconds at most.
-- **A non-zero exit or a timeout means no agent is started.** The account is
-  erased, the person is asked to write again, and the script runs again at
-  their next message. The panel shows the last run and why it failed; the
+- **A non-zero exit or a timeout closes the agent.** Whatever the script
+  scheduled or opened goes with it, the account is erased, the person is asked
+  to write again, and the script runs again at their next message. The panel shows the last run and why it failed; the
   server log has a `guests: first-run script FAILED` line.
 - It applies to **new** conversations only. People already talking when you
   add or change the script are not affected.

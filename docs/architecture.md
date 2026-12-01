@@ -1063,23 +1063,36 @@ conversation before its agent exists. Design:
 
 - **When.** `ensureExternalUser` mints the conversation's account and, if the
   group has a script, writes `init: "pending"` on the registry row in the same
-  save. `prepareConversation` runs from the `start` handler once the working
-  directory exists and the sign-in check passed — the last refusal before
-  anything is spawned — and only for a row still marked. A conversation minted
-  before the script existed is never marked.
+  save. `prepareConversation` runs from the `start` handler once the agent is
+  spawned and its channel row is written, for a row still marked — and `ready`
+  is held back until it succeeds, since `ready` is what makes a bridge deliver
+  the person's first message. Asked on a resume too: a server that stopped
+  mid-script left the debt on disk. A conversation minted before the script
+  existed is never marked.
+- **Why after the agent.** It first ran before the spawn. That could prepare
+  files, but nothing that belongs to an agent — a schedule, a webhook — since a
+  session key is honoured only for a session the server knows; those stayed on
+  the agent's first turn, which is what the script exists to keep free.
 - **As whom.** The conversation's own Unix user, through the `setpriv` drop a
   spawn and a cron guard use, with `guestInitEnv`: an allow-list of the
   server's variables, the profile's secrets from the conversation's own vault
-  slice (`agentSecretEnv`), the run's facts, then the drop user's identity.
-  The conversation's name travels in variables, never in the script's text.
+  slice (`agentSecretEnv`), the run's facts, the agent's id, port and key, then
+  the drop user's identity. The conversation's name travels in variables,
+  never in the script's text.
+- **Boxed while it runs.** A door's guest is boxed by a binding its bridge
+  writes on `ready` — which the script delays. `preparingSessions` boxes the
+  key to its own session for the length of the run, or it would speak for an
+  ordinary member of the group, able to reach the other strangers' agents.
 - **Outcome.** The exit code (`initOutcome`). `runInitScript` gives the
   script a process group of its own and kills the whole group at the
   deadline: `execFile`'s timeout kills the shell and then waits on pipes a
-  surviving child keeps open, which would hold a first message well past 60 s. On success the mark is dropped.
-  On failure the spawn is refused with `GUEST_INIT_CODE`, the account is
-  erased (`retireConversationUser`) so the retry starts from a fresh mint, and
-  each bridge tells the person to write again. The last run is kept on the
-  group's row for the panel.
+  surviving child keeps open, which would hold a first message well past 60 s.
+  On success the mark is dropped and `ready` is sent. On failure the agent is
+  closed (`endChannel`, which also drops what the script scheduled or opened;
+  the failing client is detached first so it is not told `stopped`), the
+  account is erased (`retireConversationUser`), the spawn is refused with
+  `GUEST_INIT_CODE`, and each bridge tells the person to write again. The last
+  run is kept on the group's row for the panel.
 - **Who writes it.** `PUT /groups/init`, admin and browser-only; `GET` is
   admin-only. Stored in `~/.shadok-ai/guest-init/<instance>.json`.
 

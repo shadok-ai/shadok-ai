@@ -108,6 +108,7 @@ test("the environment is an allow-list, then the secrets, then the run, then the
     conversation: "wa-33600000000",
     door: "whatsapp",
     dir: "/home/sk-xabc/wa-33600000000",
+    session: { id: "s-1", port: "3789", key: "s-1.mac" },
   });
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.LANG, "C");
@@ -122,6 +123,10 @@ test("the environment is an allow-list, then the secrets, then the run, then the
   assert.equal(env.SHADOK_GUEST_DOOR, "whatsapp");
   assert.equal(env.SHADOK_GROUP_ID, "g-ext");
   assert.equal(env.SHADOK_GUEST_DIR, "/home/sk-xabc/wa-33600000000");
+  // The agent it prepares: what the scheduler and webhook scripts read.
+  assert.equal(env.SHADOK_SESSION_ID, "s-1");
+  assert.equal(env.SHADOK_PORT, "3789");
+  assert.equal(env.SHADOK_SESSION_KEY, "s-1.mac");
 });
 
 test("the script runs under the conversation's user, and is never spliced with its id", () => {
@@ -198,6 +203,7 @@ test("a real run: its folder, its variables, and an id that is data, not code", 
     conversation: hostile,
     door: "widget",
     dir,
+    session: { id: "s-1", port: "3789", key: "s-1.mac" },
   });
   const ok = await run('printf "%s|%s|%s" "$SHADOK_GUEST_KEY" "$SHADOK_GUEST_DOOR" "$API_KEY" > who', env, dir);
   assert.deepEqual(ok, { ok: true });
@@ -231,22 +237,35 @@ test("a shell that cannot be started is a failure, not a hang", async () => {
 
 const SERVER = fs.readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
 
-test("the script runs after every free refusal and before anything is spawned", () => {
-  const signIn = SERVER.indexOf("const early = await connectRefusal(earlyUser);");
+test("the script runs once the agent and its channel exist, and `ready` waits for it", () => {
+  const created = SERVER.indexOf("session = await createSession(");
+  const held = SERVER.indexOf("if (!initOwed) send(readyMsg);");
+  const stored = SERVER.indexOf("pendingCtx.delete(id);\n          if (initOwed");
   const prepared = SERVER.indexOf("const prepared = await prepareConversation(");
-  const workspace = SERVER.indexOf('announceStep("workspace");');
-  assert.ok(signIn > 0 && prepared > signIn && workspace > prepared);
-  assert.match(SERVER, /if \(!prepared\.ok\) return fail\(prepared\.why, GUEST_INIT_CODE\)/);
+  assert.ok(created > 0 && held > created && stored > held && prepared > stored);
+  const tail = SERVER.slice(prepared, prepared + 1400);
+  assert.match(tail, /if \(!prepared\.ok\) \{\s+session = null;\s+return fail\(prepared\.why, GUEST_INIT_CODE\);\s+\}\s+send\(readyMsg\);/);
+  // The failing client is not told "stopped": to a bridge that means the
+  // conversation was closed by someone.
+  assert.match(tail, /live\.clients\.delete\(ws\);\s+await endChannel\(id\);/);
+  // Asked on a resume too: the debt is read off the registry, not off `resumed`.
+  assert.match(SERVER, /const owedConv = spawnConv \?\? guestConversationKey\(storedRow\);/);
 });
 
-test("the debt is written with the mint, and a failure erases the account", () => {
+test("the debt is written with the mint, and a failure closes the agent then erases the account", () => {
   assert.match(SERVER, /saveExternalUsers\(guestInitOf\(loadGuestInits\(\), g\.id\) \? withInitPending\(minted, r\.user\) : minted\)/);
   const fn = SERVER.slice(SERVER.indexOf("async function prepareConversation("), SERVER.indexOf("Task 16 — the invite→provision hook"));
   assert.match(fn, /if \(!row \|\| row\.init !== "pending"\) return \{ ok: true \}/);
-  assert.match(fn, /await retireConversationUser\(row\);\s+return \{ ok: false/);
+  assert.match(fn, /await run\.closeAgent\(\)\.catch\(\(\) => \{\}\);\s+await retireConversationUser\(row\);\s+return \{ ok: false/);
   // Never the server's own user: the command is built for the conversation's.
   assert.match(fn, /guestInitCommand\(run\.user, cfg\.script\)/);
-  assert.match(fn, /killStragglers: \(\) =>/);
+});
+
+test("while the script runs, its agent's key is boxed to that one session", () => {
+  const fn = SERVER.slice(SERVER.indexOf("async function prepareConversation("), SERVER.indexOf("Task 16 — the invite→provision hook"));
+  assert.match(fn, /preparingSessions\.add\(run\.sessionId\);[\s\S]*?\.finally\(\(\) =>\s+preparingSessions\.delete\(run\.sessionId\),?\s+\)/);
+  assert.match(SERVER, /boxed: !!guestConversationOf\(ch, loadTgOwner\(\)\) \|\| preparingSessions\.has\(id\)/);
+  assert.match(SERVER, /return p\.guest \|\| !preparingSessions\.has\(id\) \? p : \{ \.\.\.p, guest: `init:\$\{id\}` \};/);
 });
 
 test("both routes are admin-only, and the write is browser-only", () => {

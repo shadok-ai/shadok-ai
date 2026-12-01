@@ -10,7 +10,16 @@ import { instanceKey } from "./paths.js";
 /**
  * The FIRST-RUN SCRIPT of an external group: a shell script the operator
  * writes once, run for every NEW conversation of that group before its agent
- * exists, as that conversation's own Unix user and in its own directory.
+ * is given the first message, as that conversation's own Unix user and in its
+ * own directory.
+ *
+ * It runs once the agent and its channel EXIST, on purpose: the first version
+ * ran before the spawn, and could prepare files but nothing that belongs to an
+ * agent — a morning schedule, a webhook — because a key is only honoured for a
+ * session the server knows. Those stayed on the agent's first turn, which is
+ * the very thing the script is there to keep free. So it now holds the agent's
+ * own key (`SHADOK_SESSION_KEY`), and `ready` — what makes a bridge deliver the
+ * person's message — waits for it.
  *
  * It exists so the account is ready before the first message is answered. The
  * alternative is to describe the setup in the profile's prompt and let the
@@ -196,6 +205,13 @@ export function guestInitEnv(input: {
   conversation: string;
   door: GuestInitDoor;
   dir: string;
+  /**
+   * The agent this script prepares the ground for — it exists by the time the
+   * script runs, so the script can do for it what it could do for itself:
+   * schedule a prompt, open a webhook. The key is that agent's own, and the
+   * server boxes it to that one session for as long as the script runs.
+   */
+  session: { id: string; port: string; key: string };
 }): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.base)) {
@@ -206,6 +222,9 @@ export function guestInitEnv(input: {
   env.SHADOK_GUEST_KEY = input.conversation;
   env.SHADOK_GUEST_DOOR = input.door;
   env.SHADOK_GUEST_DIR = input.dir;
+  env.SHADOK_SESSION_ID = input.session.id;
+  env.SHADOK_PORT = input.session.port;
+  env.SHADOK_SESSION_KEY = input.session.key;
   Object.assign(env, dropEnv(input.user, input.home));
   return env;
 }
@@ -250,9 +269,10 @@ const STDERR_KEEP = 64 * 1024;
  * first message for as long as that call lasts, well past the ceiling. So the
  * script gets a process group of its own, the WHOLE group is killed at the
  * deadline, and the answer is taken when the shell exits, not when the pipes
- * close. `killStragglers` is the caller's second sweep, for a process that left
- * the group (the server passes "everything this Unix user runs", which before
- * its agent exists is exactly this script).
+ * close. `killStragglers` is an optional second sweep for a process that left
+ * the group. The server passes none: the agent runs as the same Unix user by
+ * then, so "everything this user runs" is no longer just the script — and on a
+ * failure the whole account is erased anyway, processes first.
  */
 export function runInitScript(input: {
   cmd: string;
