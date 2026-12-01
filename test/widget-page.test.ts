@@ -131,3 +131,15 @@ test("retention goes through the explicit close, in small batches, and keeps wha
   assert.match(body, /const w = widgets\.find\(\(x\) => x\.id === id\);/);
   assert.match(body, /console\.log\(`widget: \$\{id\.slice\(0, 8\)\} — no activity past its retention/);
 });
+
+test("saving a widget is what teaches the cockpit its public address, and the snippet reads it from memory", () => {
+  const server = fs.readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+  // A same-origin GET carries no Origin, so the page's polls never teach it:
+  // the browser-only write does, and it is the request that returns the tag.
+  assert.match(server, /app\.put\("\/widgets", \(req, res\) => \{\s+if \(!accountAdmin\(req, res, true,[^\n]+\n[\s\S]{0,900}?notePublicOrigin\(req\);/);
+  assert.match(server, /snippet: widgetSnippet\(publicOrigin, w\.id\)/);
+  const page = fs.readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  // A widget just created lands on its form, where the tag is; the list offers it too.
+  assert.match(page, /if \(!w && saved\) await widgetForm\(saved\);/);
+  assert.match(page, /textContent: "Copy snippet"/);
+});

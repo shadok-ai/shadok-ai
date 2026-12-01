@@ -15048,6 +15048,13 @@
         const row = el("div", { className: "widget-row" },
           el("strong", { textContent: w.name }),
           el("span", { className: "foot-note", textContent: (w.enabled ? "on" : "off") + " · " + ((w.origins || []).join(", ") || "no site yet") }));
+        // The tag to paste is what one comes here for: reachable from the
+        // list, not only from inside the form.
+        if (w.snippet) {
+          const copyTag = el("button", { type: "button", textContent: "Copy snippet" });
+          copyTag.addEventListener("click", async () => { await copyText(w.snippet); copyTag.textContent = "Copied"; });
+          row.append(copyTag);
+        }
         const edit = el("button", { type: "button", textContent: "Edit" });
         edit.addEventListener("click", () => widgetForm(w));
         row.append(edit);
@@ -15102,7 +15109,7 @@
         copy.addEventListener("click", async () => { await copyText(snip.value); copy.textContent = "Copied"; });
         box.append(copy);
       } else if (w) {
-        box.append(el("p", { className: "sec-note", textContent: "The snippet appears once this cockpit has been opened from its public address." }));
+        box.append(el("p", { className: "sec-note warn", textContent: "No snippet yet: this cockpit does not know its public address. Open it in a browser from that address (not localhost) and save this widget once." }));
       }
       box.append(warn);
       const n = (input) => (input.value.trim() ? Number(input.value) : null);
@@ -15122,13 +15129,20 @@
           enabled: on.checked,
         };
         let failure = "";
+        let saved = null;
         try {
           const res = await fetch("/widgets", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
-          if (!res.ok) failure = ((await res.json().catch(() => ({}))).error) || ("Request failed (" + res.status + ")");
+          const j = await res.json().catch(() => ({}));
+          if (!res.ok) failure = j.error || ("Request failed (" + res.status + ")");
+          else saved = j.widget || null;
         } catch (e) { failure = "Network error: " + ((e && e.message) || e); }
         save.disabled = false;
         if (failure) { warn.textContent = failure; warn.hidden = false; return; }
         await reloadWidgets();
+        // A widget just CREATED lands on its own form: that is where the tag
+        // to paste is, and going back to the list hid the one thing the
+        // person needs next.
+        if (!w && saved) await widgetForm(saved);
       });
       const back = el("button", { type: "button", textContent: "Back" });
       back.addEventListener("click", paintWidgets);
