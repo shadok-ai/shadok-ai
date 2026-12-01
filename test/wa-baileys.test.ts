@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { accountOf, closeDetailOf, closeReasonOf } from "../src/wa-baileys.js";
+import { accountOf, closeDetailOf, closeReasonOf, waWebVersion } from "../src/wa-baileys.js";
 
 const SRC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
 
@@ -23,6 +23,58 @@ test("closeDetailOf names each permanent stop so the panel can say it", () => {
   assert.match(closeDetailOf(411)!, /link .*again/i);
   assert.match(closeDetailOf(500)!, /session/i);
   assert.match(closeDetailOf(401)!, /removed|logged out|closed/i);
+});
+
+test("405 is retried, and says it is about the announced build rather than the session", () => {
+  // Not fatal: the next attempt reads another build, so the retry is the fix.
+  assert.equal(closeReasonOf(405), "error");
+  assert.match(closeDetailOf(405)!, /405/);
+  assert.match(closeDetailOf(405)!, /web\.whatsapp\.com/);
+  assert.match(closeDetailOf(405)!, /not the session/i);
+});
+
+// `waWebVersion` is best effort: the socket must be built either way, so every
+// answer below ends in a usable outcome. What it must never do is take the
+// build the library hands back when its own read failed — that is the number
+// WhatsApp is refusing, and using it would look like a read that worked.
+const lines = () => {
+  const out: string[] = [];
+  return { out, log: (l: string) => out.push(l) };
+};
+
+test("waWebVersion takes the build WhatsApp announces", async () => {
+  const { out, log } = lines();
+  const v = await waWebVersion({ fetchLatestWaWebVersion: async () => ({ version: [2, 3000, 1056665813], isLatest: true }) } as never, log);
+  assert.deepEqual(v, [2, 3000, 1056665813]);
+  assert.match(out.join("\n"), /2\.3000\.1056665813/);
+});
+
+test("waWebVersion falls back, and says so, on every failure shape", async () => {
+  const shapes: [string, unknown][] = [
+    // The library's own fallback: the bundled build, flagged isLatest: false.
+    ["swallowed", { version: [2, 3000, 1043857760], isLatest: false, error: { message: "Failed to fetch sw.js" } }],
+    ["no version", { isLatest: true }],
+    ["not a version", { version: "2.3000.1", isLatest: true }],
+    ["empty", { version: [], isLatest: true }],
+  ];
+  for (const [name, answer] of shapes) {
+    const { out, log } = lines();
+    assert.equal(await waWebVersion({ fetchLatestWaWebVersion: async () => answer } as never, log), undefined, name);
+    assert.match(out.join("\n"), /using the library's own/, name);
+  }
+  // A throw, and a library too old to have the function at all.
+  for (const lib of [{ fetchLatestWaWebVersion: async () => { throw new Error("getaddrinfo ENOTFOUND"); } }, {}]) {
+    const { out, log } = lines();
+    assert.equal(await waWebVersion(lib as never, log), undefined);
+    assert.match(out.join("\n"), /using the library's own/);
+  }
+});
+
+test("waWebVersion gives up on a read that never answers, rather than hanging the reconnect", async () => {
+  const { out, log } = lines();
+  const v = await waWebVersion({ fetchLatestWaWebVersion: () => new Promise(() => {}) } as never, log, 20);
+  assert.equal(v, undefined);
+  assert.match(out.join("\n"), /did not answer/);
 });
 
 test("accountOf takes the digits before ':' or '@' as the phone", () => {

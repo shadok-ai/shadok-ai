@@ -246,6 +246,12 @@ export function startWhatsApp(o: {
     s = linkReduce(s, e, now());
     // One line per PHASE change: never the QR, never a full number.
     if (prev.phase !== s.phase) log(`whatsapp: ${prev.phase} → ${describe(s)}`);
+    // And one for a close that changes NO phase, which is every failed
+    // reconnect attempt. Without it a link can retry for ten hours and say
+    // nothing at all: on 2026-12-01 WhatsApp started refusing the build the
+    // library announces (405) and the only trace anywhere was the sends that
+    // timed out — the reason was never written down, on any instance.
+    else if (e.type === "close") log(`whatsapp: ${describe(s)} — ${e.reason}${e.detail ? ` (${e.detail})` : ""}`);
     watchBreaker(prev);
     if (prev.phase !== "connected" && s.phase === "connected")
       for (const cb of [...connectedListeners]) {

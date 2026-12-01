@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { startWhatsApp, type WhatsAppHandle } from "../src/whatsapp.js";
+import { startWhatsApp, TICK_MS, type WhatsAppHandle } from "../src/whatsapp.js";
 import { makeFakeTransport } from "../src/wa-fake.js";
 import { ensureSessionDir, rememberAccount, storedAccount, type WaTransportFactory } from "../src/wa-transport.js";
 import { LINK_TIMEOUT_MS, LIVENESS_MS, type WaAccount } from "../src/wa-link.js";
@@ -113,6 +113,27 @@ test("restart-required right after a scan: linking → connected, never a failur
   // The old transport was stopped before the new one started.
   assert.equal(fake.starts, 2);
   assert.equal(fake.stops, 1);
+});
+
+test("a close that changes no phase is still said: a link that retries for hours must not be silent", async () => {
+  const { h, fake, c, lines } = setup();
+  await linkAndScan(h, fake);
+  assert.equal(h.state().phase, "connected");
+  // The network goes, and every later attempt stays silent: the shape a real
+  // refusal has (2026-12-01, a 405 on every connect), where only the FIRST
+  // close moves the phase and all the others used to be invisible.
+  fake.script.offline();
+  await c.advance(LIVENESS_MS + TICK_MS);
+  assert.equal(h.state().phase, "reconnecting");
+  const before = lines.length;
+  await c.advance(3 * (LIVENESS_MS + TICK_MS));
+  const after = lines.slice(before);
+  assert.ok(
+    after.some((l) => /reconnecting \(attempt \d+\)/.test(l) && /lost/.test(l)),
+    `no failed attempt was logged:\n${after.join("\n")}`,
+  );
+  // And the reason travels with it, which is the whole point.
+  assert.ok(after.some((l) => /never completed/.test(l)), after.join("\n"));
 });
 
 test("a QR nobody scans: linking expires to unlinked and the transport is stopped for good", async () => {
