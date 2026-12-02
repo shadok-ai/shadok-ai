@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { spawnEnv, forcedEnv, FORCED_CLAUDE_ENV } from "../src/session.js";
+import { spawnEnv, forcedEnv, FORCED_CLAUDE_ENV, autoCompactEnv } from "../src/session.js";
 
 test("forced token wins over an inherited/profile value", () => {
   const env = spawnEnv(
@@ -24,7 +24,7 @@ test("no token => key absent, not an empty string", () => {
 test("forcedEnv (tmux layer) emits the token after the static forced vars", () => {
   const keys = Object.keys(forcedEnv({ user: "sk-x", oauthToken: "T" }));
   assert.equal(keys[keys.length - 1], "CLAUDE_CODE_OAUTH_TOKEN");
-  assert.deepEqual(forcedEnv({ user: null, oauthToken: "T" }), FORCED_CLAUDE_ENV);
+  assert.deepEqual(forcedEnv({ user: null, oauthToken: "T" }), { ...FORCED_CLAUDE_ENV, ...autoCompactEnv() });
 });
 
 test("forcedEnv injects GH_TOKEN for a dropped agent (so gh/git auth works)", () => {

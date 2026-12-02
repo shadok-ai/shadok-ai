@@ -1898,6 +1898,7 @@ machine, which silently shifts every daily prompt on a server running in UTC.
 | `SHADOK_LEDGER=0` | turn OFF the shared-ledger reflex — a per-instance state table siblings read/write so they stop re-surfacing resolved work, plus a `⟦ledger⟧` delta pushed ahead of each message (**ON by default**; `SHADOK_LEDGER=0` or the GUI/config setting turns it off) |
 | `SHADOK_SEED_SKILLS=0` | don't rewrite the machine-wide skill scripts at boot — for a build run side by side with another instance, so it doesn't hand that instance's agents scripts newer than the server they call |
 | `SHADOK_RESUME_SUMMARY=1` | don't auto-answer the resume-from-summary prompt |
+| `SHADOK_AUTOCOMPACT_WINDOW` | auto-compact window given to every agent, in tokens (default `1000000`, i.e. 1M). Passed as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which also keeps Claude Code's blocking "Autocompact now defaults to 400k" screen off every agent. `auto` sets nothing and lets Claude Code decide (the screen comes back). Inside an agent, `/autocompact` then reports a higher-priority override. Applies to agents spawned or reloaded after the change |
 | `SHADOK_SSH_IDENTITY=0` · `SHADOK_FORCE_SSH_IDENTITY=1` | disable / force the Docker SSH identity |
 | `TELEGRAM_BOT_TOKEN` · `TELEGRAM_ALLOWED_CHATS` | override the stored config |
 | `CLAUDE_CODE_OAUTH_TOKEN` | only for the usage gauges; `claude` itself uses the keychain |
