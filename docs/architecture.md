@@ -1129,7 +1129,10 @@ conversation before its agent exists. Design:
   server's variables, the profile's secrets from the conversation's own vault
   slice (`agentSecretEnv`), the run's facts, the agent's id, port and key, then
   the drop user's identity. The conversation's name travels in variables,
-  never in the script's text.
+  never in the script's text — and so does what the door knows about the
+  person (`SHADOK_GUEST_NAME`, `SHADOK_GUEST_PHONE`): each bridge states it in
+  its `start` (`guestName`, `guestPhone`), the server believes it only on a
+  bridge's socket, and `cleanGuestFact` flattens it to one short line.
 - **Boxed while it runs.** A door's guest is boxed by a binding its bridge
   writes on `ready` — which the script delays. `preparingSessions` boxes the
   key to its own session for the length of the run, or it would speak for an

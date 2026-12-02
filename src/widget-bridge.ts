@@ -405,7 +405,17 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
       v.visitor = newVisitorId();
       attach(
         v,
-        { type: "start", origin: "widget", worktree: false, guest: true, guestKey: v.visitor, guestWidget: v.widgetId, guestAddress: v.address },
+        {
+          type: "start",
+          origin: "widget",
+          worktree: false,
+          guest: true,
+          guestKey: v.visitor,
+          guestWidget: v.widgetId,
+          guestAddress: v.address,
+          // What the site's page claimed, for the group's first-run script.
+          ...(ctx?.name ? { guestName: ctx.name } : {}),
+        },
         true,
       );
     } else {

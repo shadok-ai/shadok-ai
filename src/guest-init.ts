@@ -355,6 +355,20 @@ export function withoutStaleInits(list: readonly GuestInit[], groups: readonly P
   return list.filter((x) => live.has(x.group));
 }
 
+/** How long a person's name or number may be once it is handed to a script. */
+const GUEST_FACT_MAX = 128;
+
+/**
+ * What a door knows about the person — a display name, a phone number — as it
+ * is handed to a script. A stranger chose it, so it is flattened to one line
+ * and cut short; anything that is not text reads as unknown. It stays DATA in
+ * a variable either way, never part of the text the shell parses.
+ */
+export function cleanGuestFact(v: unknown): string {
+  if (typeof v !== "string") return "";
+  return v.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " ").replace(/ {2,}/g, " ").trim().slice(0, GUEST_FACT_MAX).trim();
+}
+
 /**
  * The environment a run gets, in the order `cronCheckEnv` applies — and for
  * the same reasons: an allow-list of the server's own variables (never a
@@ -375,6 +389,15 @@ export function guestInitEnv(input: {
   door: GuestInitDoor;
   dir: string;
   /**
+   * What the door knows about the person, when it knows it: the name they
+   * show (a WhatsApp or Telegram profile name; for a widget, what the site's
+   * page CLAIMED — unverified) and, on WhatsApp, their phone number. The
+   * conversation key cannot stand in for either: a WhatsApp key may be an
+   * opaque id that carries no number.
+   */
+  name?: string;
+  phone?: string;
+  /**
    * The agent this script prepares the ground for — it exists by the time the
    * script runs, so the script can do for it what it could do for itself:
    * schedule a prompt, open a webhook. The key is that agent's own, and the
@@ -391,6 +414,10 @@ export function guestInitEnv(input: {
   env.SHADOK_GUEST_KEY = input.conversation;
   env.SHADOK_GUEST_DOOR = input.door;
   env.SHADOK_GUEST_DIR = input.dir;
+  // Always set, empty when unknown: a script under `set -u` must not die on a
+  // door that had no name to give, and a secret must not be able to supply one.
+  env.SHADOK_GUEST_NAME = cleanGuestFact(input.name);
+  env.SHADOK_GUEST_PHONE = cleanGuestFact(input.phone);
   env.SHADOK_SESSION_ID = input.session.id;
   env.SHADOK_PORT = input.session.port;
   env.SHADOK_SESSION_KEY = input.session.key;

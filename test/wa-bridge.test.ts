@@ -170,6 +170,10 @@ test("a first message spawns a guest agent with the WhatsApp key, and binds the 
     { type: ws.start.type, origin: ws.start.origin, guest: ws.start.guest, guestKey: ws.start.guestKey, resume: ws.start.resume },
     { type: "start", origin: "whatsapp", guest: true, guestKey: LID, resume: undefined },
   );
+  // Who wrote, for the group's first-run script: the key is an opaque id here,
+  // so the number is the only place it can come from.
+  assert.equal(ws.start.guestName, "Grace");
+  assert.equal(ws.start.guestPhone, "33611111111");
   assert.equal(ws.start.worktree, false);
   assert.deepEqual(ws.prompts().map((p) => [p.text, p.from]), [["hello there", "Grace"]]);
   const row = w.server.channels[0];

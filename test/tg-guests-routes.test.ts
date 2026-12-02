@@ -299,6 +299,18 @@ test("telegram: a guest's spawn says WHICH guest, and only then", () => {
   assert.match(TG, /\.\.\.\(b\.guest \? \{ guest: true, guestKey: chatId \} : \{\}\)/);
 });
 
+test("a guest's spawn says who wrote, and the server believes it only from a bridge", () => {
+  assert.match(TG, /\.\.\.\(b\.guest && b\.name \? \{ guestName: b\.name \} : \{\}\)/);
+  // A field accepted in `start` is not a field USED (invariant 24): it must
+  // reach the first-run script, cleaned, and from no other client.
+  const SERVER = fs.readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+  assert.match(
+    SERVER,
+    /\.\.\.\(isWidgetBridge \|\| isWhatsAppBridge \|\| isTelegramBridge\s*\n\s*\? \{ name: cleanGuestFact\(msg\.guestName\), phone: cleanGuestFact\(msg\.guestPhone\) \}/,
+  );
+  assert.match(SERVER, /name: run\.name,\s*\n\s*phone: run\.phone,/);
+});
+
 test("start: a guest lands in a directory of its own, or nowhere", () => {
   // ONE name per conversation, resolved once: the ceiling and the folder must
   // agree, or someone admitted under one name would be filed under another's.
