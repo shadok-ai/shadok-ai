@@ -1052,6 +1052,18 @@ host page ── loader.js ── iframe (frame.html, opaque origin)
   served. Why each piece is there: invariant 86.
 - **Two socket servers** behind one upgrade router; the visitor socket shares
   nothing with `/ws` but the heartbeat.
+- **Times are the visitor's.** A live message is stamped by the frame with the
+  browser's clock when it appears: the question and its answer are then timed
+  by ONE clock, so a reply can never read earlier than what it answers because
+  two machines disagree. Only `history` carries instants (`HistoryTurn.at`,
+  from the transcript), because nothing else remembers them; the frame shows
+  them in the browser's locale and zone.
+- **The frame's look is CSS under the frame's own policy.** `style-src` is the
+  nonce, so everything is in the one `<style>` block or set through the CSSOM
+  (`el.style`), never a `style` attribute; icons are inline SVG, since
+  `default-src 'none'` allows no image. The launcher lives in the HOST page,
+  whose policy is not ours: it is styled through `el.style` only, and animates
+  with transitions rather than keyframes, which would need a stylesheet.
 
 Trade-offs taken: the token lives in the host page's storage (a script on that
 site can read its visitor's conversation); there is no captcha (a program that

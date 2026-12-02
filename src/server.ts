@@ -9605,12 +9605,13 @@ function widgetBridge(): WidgetBridge {
     history: (id) => {
       const ch = loadChannels().find((c) => c.sessionId === id);
       if (!ch?.cwd) return [];
-      const turns: { role: "visitor" | "agent"; text: string }[] = [];
+      const turns: { role: "visitor" | "agent"; text: string; at?: number }[] = [];
       for (const t of loadHistory(ch.cwd, id, channelStateHome(ch))) {
         // The visitor's own words and the agent's text. An operator's prompt
         // from the cockpit, a file card, a shell exchange: not theirs to see.
-        if (t.role === "assistant" && t.text.trim()) turns.push({ role: "agent", text: t.text });
-        else if (t.role === "user" && t.origin === "widget" && t.text.trim()) turns.push({ role: "visitor", text: t.text });
+        const at = typeof t.at === "number" ? { at: t.at } : {};
+        if (t.role === "assistant" && t.text.trim()) turns.push({ role: "agent", text: t.text, ...at });
+        else if (t.role === "user" && t.origin === "widget" && t.text.trim()) turns.push({ role: "visitor", text: t.text, ...at });
       }
       return turns.slice(-200);
     },

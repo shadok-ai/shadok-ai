@@ -6,41 +6,96 @@
 <meta name="robots" content="noindex">
 <title>Chat</title>
 <style nonce="__CSP_NONCE__">
-  :root { --accent: #2b6cb0; --ink: #1a202c; --soft: #f1f3f5; --line: #dfe3e8; --mute: #6b7280; }
+  /* One accent, chosen by the operator; every tint derives from it. The plain
+     values come first for a browser without color-mix. */
+  :root {
+    --accent: #2b6cb0; --ink: #16202e; --mute: #6b7686; --line: #e3e7ee;
+    --bg: #f6f7fa; --them: #fff; --tint: #eef2f7;
+    --tint: color-mix(in srgb, var(--accent) 9%, #fff);
+    --accent-deep: var(--accent);
+    --accent-deep: color-mix(in srgb, var(--accent) 82%, #000);
+  }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #fff; }
-  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; background: var(--accent); color: #fff; font-weight: 600; }
-  header span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  header button { border: 0; background: transparent; color: #fff; font-size: 22px; line-height: 1; cursor: pointer; padding: 0 4px; }
-  #log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-  .msg { max-width: 86%; padding: 8px 12px; border-radius: 14px; overflow-wrap: anywhere; }
-  .msg.me { align-self: flex-end; background: var(--accent); color: #fff; white-space: pre-wrap; border-bottom-right-radius: 4px; }
-  .msg.them { align-self: flex-start; background: var(--soft); border-bottom-left-radius: 4px; }
+  body { display: flex; flex-direction: column; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+
+  header { display: flex; align-items: center; gap: 11px; padding: 14px 12px 14px 16px; color: #fff; background: var(--accent); background: linear-gradient(135deg, var(--accent), var(--accent-deep)); }
+  .avatar { flex: none; width: 38px; height: 38px; border-radius: 50%; background: rgba(255, 255, 255, .18); display: grid; place-items: center; }
+  .who { flex: 1; min-width: 0; }
+  #title { display: block; font-weight: 650; font-size: 15.5px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status { display: flex; align-items: center; gap: 6px; font-size: 12.5px; opacity: .85; line-height: 1.3; }
+  #status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; }
+  #status.on::before { background: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, .25); }
+  #close { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; color: #fff; cursor: pointer; display: grid; place-items: center; transition: background .15s; }
+  #close:hover, #close:focus-visible { background: rgba(255, 255, 255, .18); outline: none; }
+
+  #log { flex: 1; overflow-y: auto; padding: 16px 14px 10px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; scrollbar-color: #cfd5de transparent; }
+  .row { display: flex; flex-direction: column; max-width: 86%; animation: rise .22s ease-out both; }
+  .row.me { align-self: flex-end; align-items: flex-end; }
+  .row.them { align-self: flex-start; align-items: flex-start; }
+  .msg { padding: 9px 13px; border-radius: 18px; overflow-wrap: anywhere; max-width: 100%; }
+  .msg.me { background: var(--accent); color: #fff; white-space: pre-wrap; border-bottom-right-radius: 5px; }
+  .msg.them { background: var(--them); border: 1px solid var(--line); border-bottom-left-radius: 5px; box-shadow: 0 1px 2px rgba(16, 24, 40, .04); }
   .msg.them > :first-child { margin-top: 0; }
   .msg.them > :last-child { margin-bottom: 0; }
-  .msg.them pre { overflow-x: auto; background: #e6e9ed; padding: 8px; border-radius: 8px; }
-  .msg.them code { font-size: 13px; }
-  .msg.them a { color: var(--accent); }
-  .note { align-self: center; max-width: 90%; text-align: center; color: var(--mute); font-size: 13px; }
-  .dots { align-self: flex-start; color: var(--mute); letter-spacing: 3px; }
-  .ask { align-self: stretch; border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .msg.them p, .msg.them ul, .msg.them ol { margin: 0 0 .6em; }
+  .msg.them ul, .msg.them ol { padding-left: 1.25em; }
+  .msg.them h1, .msg.them h2, .msg.them h3, .msg.them h4 { font-size: 1em; margin: .7em 0 .3em; }
+  .msg.them pre { overflow-x: auto; background: var(--tint); padding: 9px 10px; border-radius: 10px; }
+  .msg.them code { font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .msg.them :not(pre) > code { background: var(--tint); padding: 1px 5px; border-radius: 5px; }
+  .msg.them a { color: var(--accent); text-underline-offset: 2px; }
+  .msg.them blockquote { margin: 0 0 .6em; padding-left: 10px; border-left: 3px solid var(--line); color: var(--mute); }
+  .msg.them table { border-collapse: collapse; font-size: 13.5px; display: block; overflow-x: auto; }
+  .msg.them th, .msg.them td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+  .time { font-size: 11px; color: var(--mute); margin: 3px 5px 0; font-variant-numeric: tabular-nums; }
+  .day { align-self: center; font-size: 11.5px; color: var(--mute); background: #e9ecf1; padding: 2px 10px; border-radius: 999px; margin: 4px 0; }
+  .note { align-self: center; max-width: 90%; text-align: center; color: var(--mute); font-size: 12.5px; }
+
+  /* Someone is writing: three dots that rise in turn. */
+  .typing { align-self: flex-start; display: flex; gap: 5px; align-items: center; padding: 13px 15px; background: var(--them); border: 1px solid var(--line); border-radius: 18px; border-bottom-left-radius: 5px; animation: rise .22s ease-out both; }
+  .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--mute); animation: bounce 1.2s ease-in-out infinite; }
+  .typing i:nth-child(2) { animation-delay: .15s; }
+  .typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes bounce { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-5px); opacity: 1; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    .row, .typing { animation: none; }
+    /* Still a sign of life, with nothing moving. */
+    .typing i { animation: pulse 1.6s ease-in-out infinite; }
+  }
+
+  .ask { align-self: stretch; background: var(--them); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 7px; box-shadow: 0 1px 2px rgba(16, 24, 40, .04); animation: rise .22s ease-out both; }
   .ask p { margin: 0 0 4px; font-weight: 600; white-space: pre-wrap; }
-  .ask button, .ask label { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 8px 10px; font: inherit; cursor: pointer; }
-  .ask button:hover { border-color: var(--accent); }
-  .ask .go { align-self: flex-end; background: var(--accent); color: #fff; border-color: var(--accent); }
+  .ask button, .ask label { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 9px 11px; font: inherit; cursor: pointer; transition: border-color .15s, background .15s; }
+  .ask button:hover, .ask button:focus-visible { border-color: var(--accent); background: var(--tint); outline: none; }
+  .ask .go { align-self: flex-end; background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .ask .go:hover { background: var(--accent-deep); }
   .ask input[type=text] { width: 100%; margin-top: 6px; }
-  #composer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
-  textarea, input[type=text] { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font: inherit; font-size: 16px; }
-  textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  #composer button { border: 0; border-radius: 10px; padding: 0 14px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-  #composer button:disabled { opacity: .5; cursor: default; }
+  .ask input[type=checkbox] { accent-color: var(--accent); }
+
+  #composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px 12px; background: #fff; border-top: 1px solid var(--line); }
+  textarea, input[type=text] { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 20px; padding: 9px 14px; font: inherit; font-size: 16px; line-height: 1.35; color: inherit; background: var(--bg); max-height: 120px; transition: border-color .15s, background .15s; }
+  input[type=text] { border-radius: 10px; }
+  textarea::placeholder { color: #98a2b3; }
+  textarea:focus, input[type=text]:focus { outline: none; border-color: var(--accent); background: #fff; box-shadow: 0 0 0 3px var(--tint); }
+  textarea:disabled { opacity: .6; }
+  #send { flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--accent); color: #fff; cursor: pointer; display: grid; place-items: center; transition: background .15s, transform .1s, opacity .15s; }
+  #send:hover:not(:disabled) { background: var(--accent-deep); }
+  #send:active:not(:disabled) { transform: scale(.94); }
+  #send:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #send:disabled { opacity: .4; cursor: default; }
 </style>
 </head>
 <body>
-<header><span id="title">Chat</span><button type="button" id="close" aria-label="Close">&times;</button></header>
+<header>
+  <div class="avatar" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg></div>
+  <div class="who"><span id="title">Chat</span><span id="status">Connecting…</span></div>
+  <button type="button" id="close" aria-label="Close"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 9l6 6 6-6"/></svg></button>
+</header>
 <div id="log" role="log" aria-live="polite"></div>
-<div id="composer"><textarea id="box" rows="1" maxlength="4000" placeholder="Type a message…" aria-label="Message"></textarea><button type="button" id="send">Send</button></div>
+<div id="composer"><textarea id="box" rows="1" maxlength="4000" placeholder="Type a message…" aria-label="Message"></textarea><button type="button" id="send" aria-label="Send"><svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button></div>
 <script nonce="__CSP_NONCE__" src="/widget/vendor/purify.js?v=__ASSET_V__"></script>
 <script nonce="__CSP_NONCE__" src="/widget/vendor/marked.js?v=__ASSET_V__"></script>
 <script nonce="__CSP_NONCE__">
@@ -51,7 +106,7 @@
   var SOCKET = "__WIDGET_WS__";
   var ORIGINS = __WIDGET_ORIGINS__;
   var $ = function (id) { return document.getElementById(id); };
-  var log = $("log"), box = $("box"), send = $("send");
+  var log = $("log"), box = $("box"), send = $("send"), status = $("status");
   var parentOrigin = null, token = null, context = null, page = null;
   var ws = null, ready = false, busy = false, dots = null, ask = null, retry = 0, over = false, started = false;
 
@@ -70,9 +125,49 @@
     scroll();
     return el;
   }
-  function mine(text) { add("msg me", function (el) { el.textContent = text; }); }
-  function theirs(markdown) {
-    add("msg them", function (el) {
+  // ── When each message was written ──
+  // The visitor's own clock, read when the message appears: what they wrote
+  // and what they were answered are then stamped by ONE clock, and a reply can
+  // never show an earlier minute than its question because two machines
+  // disagree. Only a replayed conversation uses the server's instants — nothing
+  // else remembers them — shown in the visitor's own locale and time zone.
+  var lastDay = null;
+  function sameDay(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+  function dayLabel(d) {
+    var today = new Date(), back = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+    var text = null;
+    try {
+      if (back === 0 || back === 1) text = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(-back, "day");
+      else text = d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+    } catch (e) { text = d.toDateString(); }
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  function clock(d) {
+    try { return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }); }
+    catch (e) { return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+  }
+  function message(side, at, fill) {
+    var d = typeof at === "number" && isFinite(at) && at > 0 ? new Date(at) : new Date();
+    // A day line when the conversation crosses midnight, or resumes one that
+    // did not start today. A conversation begun today needs none.
+    if (lastDay ? !sameDay(lastDay, d) : !sameDay(d, new Date())) add("day", function (el) { el.textContent = dayLabel(d); });
+    lastDay = d;
+    add("row " + side, function (row) {
+      var bubble = document.createElement("div");
+      bubble.className = "msg " + side;
+      fill(bubble);
+      var time = document.createElement("time");
+      time.className = "time";
+      time.dateTime = d.toISOString();
+      time.title = d.toLocaleString();
+      time.textContent = clock(d);
+      row.appendChild(bubble);
+      row.appendChild(time);
+    });
+  }
+  function mine(text, at) { message("me", at, function (el) { el.textContent = text; }); }
+  function theirs(markdown, at) {
+    message("them", at, function (el) {
       // The agent's Markdown derives from whatever it read: sanitised, or shown
       // as plain text when the sanitiser did not load. Never raw HTML.
       if (window.DOMPurify && window.marked) {
@@ -86,7 +181,15 @@
   function working(on) {
     busy = on;
     send.disabled = on || !ready || over;
-    if (on && !dots) { dots = document.createElement("div"); dots.className = "dots"; dots.textContent = "•••"; log.appendChild(dots); scroll(); }
+    if (on && !dots) {
+      dots = document.createElement("div");
+      dots.className = "typing";
+      dots.setAttribute("role", "status");
+      dots.setAttribute("aria-label", "Writing…");
+      for (var i = 0; i < 3; i++) dots.appendChild(document.createElement("i"));
+      log.appendChild(dots);
+      scroll();
+    }
     if (!on && dots) { dots.remove(); dots = null; }
   }
   function clearAsk() { if (ask) { ask.remove(); ask = null; } }
@@ -147,7 +250,18 @@
     ready = false;
     send.disabled = true;
     box.disabled = true;
+    online(false, "Unavailable");
     if (text) note(text);
+  }
+
+  function online(on, text) {
+    status.className = on ? "on" : "";
+    status.textContent = text;
+  }
+  // The box grows with what is typed, up to a few lines.
+  function fit() {
+    box.style.height = "auto";
+    box.style.height = Math.min(box.scrollHeight + 2, 120) + "px";
   }
 
   function connect() {
@@ -163,6 +277,7 @@
         case "ready":
           ready = true;
           retry = 0;
+          online(true, "Online");
           send.disabled = busy;
           if (m.title) { $("title").textContent = m.title; document.title = m.title; }
           if (m.placeholder) box.placeholder = m.placeholder;
@@ -176,7 +291,7 @@
         case "history":
           // A reconnect replays what is already on screen: drawn once.
           if (log.querySelector(".msg.me")) break;
-          (m.turns || []).forEach(function (t) { if (t.role === "visitor") mine(t.text); else theirs(t.text); });
+          (m.turns || []).forEach(function (t) { if (t.role === "visitor") mine(t.text, t.at); else theirs(t.text, t.at); });
           break;
         case "working": working(true); break;
         case "text": theirs(m.markdown || ""); toParent({ type: "unread" }); break;
@@ -193,6 +308,7 @@
       working(false);
       send.disabled = true;
       if (over) return;
+      online(false, "Reconnecting…");
       retry = Math.min(retry + 1, 6);
       setTimeout(connect, 1000 * Math.pow(2, retry - 1));
     });
@@ -222,9 +338,11 @@
     ws.send(JSON.stringify(msg));
     mine(text);
     box.value = "";
+    fit();
     working(true);
   }
   send.addEventListener("click", submitMessage);
+  box.addEventListener("input", fit);
   box.addEventListener("keydown", function (e) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitMessage(); }
   });

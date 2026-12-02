@@ -1142,6 +1142,13 @@ types to the agent from the cockpit, and never a permission prompt — those are
 declined for them. A message that starts with a command name reaches the agent
 as text. No attachments yet.
 
+Each message carries its time, in the visitor's own locale and time zone, with
+a line where the conversation changes day. A message exchanged live is stamped
+by the visitor's clock; a conversation that is replayed after a reload shows
+the instants the instance recorded. While the agent works, three dots move in
+its place (they only fade for a visitor whose system asks for reduced motion).
+The box takes its colours from the widget's accent.
+
 **What the box cannot reach.** It is served by the cockpit's own host, so its
 page is sandboxed into an origin of its own: no cockpit cookie, no cockpit
 storage, and a socket that is not the cockpit's. The visitor's token is kept

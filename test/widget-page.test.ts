@@ -54,6 +54,40 @@ test("the frame sanitises the agent's Markdown and never trusts a message from a
   assert.match(FRAME, /rel = "noopener noreferrer"/);
 });
 
+test("each message carries its time, from the visitor's clock when live and the server's instant when replayed", () => {
+  // One clock for a live exchange: the frame ignores any instant on `text`.
+  assert.match(FRAME, /case "text": theirs\(m\.markdown \|\| ""\);/);
+  assert.match(FRAME, /case "echo": mine\(m\.text \|\| ""\);/);
+  // A replay has no other source than the transcript's.
+  assert.match(FRAME, /mine\(t\.text, t\.at\); else theirs\(t\.text, t\.at\)/);
+  assert.match(SERVER, /turns\.push\(\{ role: "agent", text: t\.text, \.\.\.at \}\)/);
+  assert.match(SERVER, /turns\.push\(\{ role: "visitor", text: t\.text, \.\.\.at \}\)/);
+  // Shown in the visitor's locale and zone, as a real <time>.
+  assert.match(FRAME, /toLocaleTimeString\(undefined, \{ hour: "2-digit", minute: "2-digit" \}\)/);
+  assert.match(FRAME, /time\.dateTime = d\.toISOString\(\)/);
+  // The replay guard still finds a visitor's bubble by this selector.
+  assert.match(FRAME, /bubble\.className = "msg " \+ side/);
+  assert.match(FRAME, /log\.querySelector\("\.msg\.me"\)/);
+});
+
+test("the typing indicator is animated, and still says something with reduced motion", () => {
+  assert.match(FRAME, /\.typing i \{[^}]*animation: bounce [^}]*infinite/);
+  assert.match(FRAME, /@keyframes bounce/);
+  assert.match(FRAME, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.typing i \{ animation: pulse/);
+  assert.match(FRAME, /dots\.className = "typing"/);
+  // Three dots, built as elements: no text for a screen reader to spell out.
+  assert.match(FRAME, /for \(var i = 0; i < 3; i\+\+\) dots\.appendChild\(document\.createElement\("i"\)\)/);
+  assert.doesNotMatch(FRAME, /•••/);
+});
+
+test("the launcher hides its panel without display:none, so it can animate and stays out of the tab order", () => {
+  assert.match(LOADER, /visibility: on \? "visible" : "hidden"/);
+  assert.match(LOADER, /pointerEvents: on \? "auto" : "none"/);
+  assert.match(LOADER, /prefers-reduced-motion: reduce/);
+  // Styled through the CSSOM only: the host page's policy is not ours.
+  assert.doesNotMatch(LOADER, /createElement\("style"\)|setAttribute\("style"|cssText/);
+});
+
 test("rendering fills every marker, and no value can break out of its script", () => {
   const html = renderWidgetFrame(FRAME, {
     nonce: "abc123",
