@@ -32,6 +32,39 @@ export const FORCED_CLAUDE_ENV: Record<string, string> = {
 };
 
 /**
+ * The auto-compact window every agent runs with, as an env var.
+ *
+ * Claude Code 2.1.33x lowered the default auto-compact window from 1M to 400k
+ * and announces it with a BLOCKING three-choice screen ("Autocompact now
+ * defaults to 400k tokens · Apply (all models) / Apply (this model only) /
+ * Keep 1M"). In a cockpit that screen lands on every agent as a question
+ * someone has to answer, agent by agent.
+ *
+ * `CLAUDE_CODE_AUTO_COMPACT_WINDOW` answers both halves at once, as read out of
+ * the 2.1.334 binary: it outranks every settings file (source "env", capped to
+ * the model's own window, so a 200k model keeps its 200k), and the announcement
+ * is only ever offered when that variable is UNSET. An env var rather than a
+ * write to `~/.claude/settings.json` because that file is the user's, and a
+ * value merely seeded there would be replaced by the first "Apply" anyone
+ * clicks in a hand-run `claude`.
+ *
+ * `SHADOK_AUTOCOMPACT_WINDOW` on the server is the operator's override: a token
+ * count to use instead, or `auto` to set nothing and let Claude Code decide (the
+ * announcement then comes back). Anything else keeps the 1M default rather than
+ * guessing.
+ */
+export const DEFAULT_AUTOCOMPACT_WINDOW = "1000000";
+
+export function autoCompactEnv(serverEnv: Record<string, string | undefined> = process.env): Record<string, string> {
+  const raw = (serverEnv.SHADOK_AUTOCOMPACT_WINDOW ?? "").trim().toLowerCase();
+  if (raw === "auto") return {};
+  // Claude Code refuses less than 100k (it would clamp to its own minimum).
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  const value = Number.isSafeInteger(n) && n >= 100_000 ? String(n) : DEFAULT_AUTOCOMPACT_WINDOW;
+  return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: value };
+}
+
+/**
  * The forced layer: `FORCED_CLAUDE_ENV` plus, for an isolated group's agent, the
  * shared subscription token. `CLAUDE_CODE_OAUTH_TOKEN` begins with `CLAUDE`, so
  * any layer before the strip would lose it, and a profile secret of the same
@@ -41,6 +74,9 @@ export const FORCED_CLAUDE_ENV: Record<string, string> = {
 export function forcedEnv(opts: { user?: string | null; oauthToken?: string; ghToken?: string }): Record<string, string> {
   return {
     ...FORCED_CLAUDE_ENV,
+    // It begins with CLAUDE, so it must ride the forced layer to survive the
+    // strip of inherited CLAUDE* vars that both pilots apply first.
+    ...autoCompactEnv(),
     ...(opts.user && opts.oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken } : {}),
     // A dropped agent cannot read the server's gh config (its GH_CONFIG_DIR is
     // overridden to the drop user's own writable dir in `dropEnv`), so it auths
