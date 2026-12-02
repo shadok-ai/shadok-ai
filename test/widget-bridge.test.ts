@@ -109,6 +109,19 @@ test("an unknown or closed widget is refused before anything else", () => {
   assert.equal(state.ups.length, 0);
 });
 
+test("a refused ticket is logged with the address it came from, at most once a minute", () => {
+  const { visit, state } = rig();
+  const other = signTicket(SECRET, W, "198.51.100.1", NOW);
+  for (let i = 0; i < 3; i++) visit().recv({ type: "hello", widget: W, ticket: other });
+  const lines = state.logs.filter((l) => l.includes("ticket refused"));
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].includes(ADDR), lines[0]);
+  assert.match(lines[0], /Behind a CDN/);
+  state.clock.t += 61_000;
+  visit().recv({ type: "hello", widget: W, ticket: other });
+  assert.equal(state.logs.filter((l) => l.includes("ticket refused")).length, 2);
+});
+
 test("a ticket that is missing, expired or from another address sends the frame back to reload", () => {
   for (const bad of [undefined, "nonsense", signTicket(SECRET, W, "198.51.100.1", NOW), signTicket(SECRET, W, ADDR, NOW - 3_700_000)]) {
     const { visit, state } = rig();
