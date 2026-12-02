@@ -1151,6 +1151,30 @@ conversation, the same trust the site already has over what they type there.
 Needs the multi-tenant deployment (External groups do), and HTTPS on the sites
 that embed it.
 
+### Cockpit prompt (optional): start a group's agents without shadok's own instructions
+
+Every agent is started with the cockpit's own prompt: how the cockpit renders
+an answer, what the `⟦platform · time · who⟧` line opening each message means,
+how to hand over a file, how to work with sibling agents — and the ledger
+reflex when the instance has it on. That is written for an agent working for
+the people of the cockpit. An agent answering strangers on a door may be better
+served by a role that says only what the door needs.
+
+In an external group's settings, an admin can tick **Do not send the cockpit
+prompt to this group's agents**. Those agents then receive the role of their
+profile, the instance context and the names of their secrets, and nothing else
+from shadok.
+
+- **The role has to carry what is dropped.** Messages still open with the
+  `⟦…⟧` line (a widget visitor's unverified name is in it), and nothing tells
+  the agent what it is any more unless the profile does.
+- It applies to an agent **started from then on**. One already running has to
+  be reloaded to follow, and the cockpit does that by itself once the agent is
+  idle (`SHADOK_AUTO_RELOAD=0` leaves it to the tab's reload button).
+- External groups only, admin only, from the browser.
+- `SHADOK_PILOT_PROMPT=0` is the instance-wide switch for the pilot prompt;
+  this is the per-group one.
+
 ### First-run script (optional): prepare a guest's account before its agent's first message
 
 An **External** group can carry a shell script that runs once for each new

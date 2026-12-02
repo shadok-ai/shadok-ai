@@ -1068,6 +1068,32 @@ Not handled yet: an account minted for a visitor whose first spawn was then
 refused (the space not connected to Claude, say) has no channel row, so
 neither the ceiling nor retention sees it; it stays until the group is deleted.
 
+## An external group without the cockpit prompt (`cockpitPromptOff`, `src/groups.ts`)
+
+An admin can have an External group's agents spawned without the pilot prompt
+and the ledger reflex. Design:
+`docs/superpowers/specs/2026-12-02-external-group-cockpit-prompt-design.md`.
+
+- **Where it is stored.** `cockpitPrompt: false` on the group's row; absent
+  means sent. `mergeGroupsPut` spreads the stored row and copies only named
+  cosmetic keys from the client's, so the browser's group list neither loses
+  the flag nor can set it. The one writer is `PUT /groups/cockpit-prompt`
+  (`cockpitPromptWriteFlow`): an admin, in a browser, who can see the group.
+- **Where it is read.** `cockpitPromptsFor(group)` in `server.ts`, the single
+  caller of `pilotPrompt()`. `makePilot` and `buildPreprompt` both go through
+  it, so the preprompt panel shows what the process really received and the
+  staleness fingerprint moves when the option does — a running agent is
+  marked for a reload, which auto-reload applies once it is idle, instead of
+  silently differing from its group's setting.
+- **What stays.** The profile's role, the instance context and the note naming
+  the injected variables. They are the operator's own words, or facts about
+  this agent's environment, not the cockpit's manual.
+- **What it does not change.** The `⟦platform · time · who⟧` header is still
+  prepended to each message and a widget's website context still follows it:
+  both are data about the message, and dropping them would take from the agent
+  the one place it learns a visitor's claimed name is unverified. The role now
+  has to say so.
+
 ## The first-run script of an external group (`src/guest-init.ts`)
 
 A shell script the operator writes once per External group, run for every new
