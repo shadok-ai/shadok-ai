@@ -63,7 +63,10 @@ export interface WidgetBridgeDeps {
   isLive: (sessionId: string) => boolean;
   /** The conversation as the visitor may re-read it: their own messages and
    *  the agent's text, nothing else. */
-  history: (sessionId: string) => { role: "visitor" | "agent"; text: string }[];
+  /** `at`: when the turn was written (ms epoch). A replayed conversation has
+   *  no other source for its times; a LIVE message carries none on purpose —
+   *  the visitor's own clock stamps it. Absent on a transcript that recorded none. */
+  history: (sessionId: string) => { role: "visitor" | "agent"; text: string; at?: number }[];
   now?: () => number;
   log?: (line: string) => void;
   /** How long a question waits for the tool call that names it (see `onDialog`). */
