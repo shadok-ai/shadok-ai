@@ -123,6 +123,7 @@ const refuses = (label: string) => /^no\b/i.test(label.trim());
 export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
   const now = d.now ?? (() => Date.now());
   const log = d.log ?? ((l: string) => console.log(l));
+  let lastTicketLog = -Infinity;
   const grace = d.dialogGraceMs ?? 1500;
   const visitors = new Set<Visitor>();
 
@@ -335,6 +336,17 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
     if (!ticketValid({ secret: d.secret(), ticket: m.ticket, widget: w.id, address: v.address, now: now() })) {
       // Expired, or issued to another address: the frame reloads itself and
       // comes back with a fresh one.
+      // Logged, at most once a minute: after three reloads the visitor reads
+      // "not available" and nothing else says why. A proxy that shows this
+      // server a different address for the page and for the socket (a CDN's
+      // relays) refuses EVERY visitor this way, with a widget that looks on.
+      if (now() - lastTicketLog >= 60_000) {
+        lastTicketLog = now();
+        log(
+          `widget: ${w.id.slice(0, 11)} — ticket refused for a socket from ${v.address}: expired, or its page was served to another address. ` +
+            `If this repeats for every visitor, a proxy in front (a CDN) relays the page and the socket from different addresses: forward the visitor's own address (README, "Behind a CDN").`,
+        );
+      }
       out(v, { type: "reload" });
       return v.ws.close();
     }

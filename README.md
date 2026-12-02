@@ -1571,8 +1571,9 @@ travels over `/ws`, and the page itself is static HTML, so a proxy that drops
 connects. In nginx:
 
 ```nginx
-# The WebSocket — the ONLY path that upgrades, and the only one that may wait.
-location = /ws {
+# The WebSockets — the ONLY paths that upgrade, and the only ones that may wait:
+# the cockpit's own, and the web widget's visitors'.
+location ~ ^/(ws|widget/ws)$ {
     proxy_pass http://127.0.0.1:3789;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
@@ -1597,9 +1598,10 @@ location / {
 Two locations, because the two kinds of traffic want opposite things from the
 proxy: `/ws` is one long-lived socket that may legitimately stay quiet, and
 everything under `/` is a short request that should fail fast when the server
-does not answer. `/ws` is the only WebSocket path the server has, so the
-`Upgrade`/`Connection` headers — and any long timeout — belong there and nowhere
-else. Both locations carry the `Host` / `X-Forwarded-*` lines on purpose: each
+does not answer. `/ws` and `/widget/ws` (the web widget's visitors) are the
+only WebSocket paths the server has, so the `Upgrade`/`Connection` headers — and
+any long timeout — belong there and nowhere else. A widget whose socket is not
+upgraded draws its box and never becomes ready. Both locations carry the `Host` / `X-Forwarded-*` lines on purpose: each
 `location` is configured on its own, and the server needs the client address
 and scheme on the socket as much as on a plain request.
 
@@ -1614,6 +1616,28 @@ is already seen as the network.)
 
 The same header is what the sign-in limiter keys on (see "Exposing it beyond
 this machine").
+
+**Behind a CDN (Cloudflare proxy and the like).** The address the server keeps
+is the one YOUR proxy saw connecting. With a CDN in front, that is one of the
+CDN's relays, and it changes from one request to the next. Two things then go
+wrong. The sign-in limiter and the widget's per-address limits count relays,
+not people. And the **web widget refuses every visitor**: its page carries a
+ticket bound to the address it was served to, the socket arrives through
+another relay, and after three reloads the box reads "This chat is not
+available right now." The server log says `ticket refused`. Have the proxy
+restore the visitor's address from the CDN's header, for connections that come
+from the CDN's own ranges only — in nginx, for Cloudflare:
+
+```nginx
+# One line per range published at https://www.cloudflare.com/ips/
+set_real_ip_from 173.245.48.0/20;
+# …
+real_ip_header CF-Connecting-IP;
+```
+
+`$proxy_add_x_forwarded_for` then appends the visitor's address, which is what
+the server reads. Never trust that header from an arbitrary source: anyone can
+send it.
 
 **Secure cookies.** With `X-Forwarded-Proto: https` from a proxy on this machine
 or a private range (Docker bridge), the session cookies are set `Secure`, so a
@@ -1638,7 +1662,7 @@ Cloudflare ~100s) — the symptom is a cockpit that keeps flashing
 every 25s (tunable with `SHADOK_WS_PING_MS`) to keep the connection warm, so no
 proxy change is normally needed — nginx's default 60s is already more than
 twice the ping interval. If your proxy still cuts it, raise `proxy_read_timeout`
-above the ping interval **in `location = /ws` only, never in `location /`**.
+above the ping interval **in the WebSocket location only, never in `location /`**.
 
 A long read timeout is right for a resting agent's silent socket and wrong for
 everything else. On a plain `GET`, it is how long the proxy keeps holding a
@@ -1648,7 +1672,7 @@ handful of unanswered requests is enough to occupy them all and freeze that
 cockpit's own updates for the whole timeout, while the proxy and the server
 keep those connections open too. With the default, the same failure clears in a
 minute. If your `location /` carries a raised `proxy_read_timeout` today, move
-it to `location = /ws`.
+it to the WebSocket location.
 
 **Sleep / wake / network blips.** When the machine comes back (an `online`
 event, the tab becoming visible, a back/forward-cache restore), the cockpit
