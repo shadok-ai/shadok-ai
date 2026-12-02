@@ -249,6 +249,8 @@ import {
   orphanedGroupsHeal,
   MAIN_GROUP_ID,
   groupMoveRefusal,
+  cockpitPromptOff,
+  cockpitPromptWriteFlow,
   type Viewer,
   type Group,
   isAgentViewer,
@@ -6348,6 +6350,28 @@ function guestInitCaller(
   return { name: prow!.name, via: "peer" };
 }
 
+// Whether an EXTERNAL group's agents are spawned without the cockpit's own
+// prompt (`cockpitPromptOff`). Admin-only, and the write is a person's act in a
+// browser: it changes what every stranger's agent of that group is told.
+app.get("/groups/cockpit-prompt", (req, res) => {
+  const me = accountAdmin(req, res, false, "read a group's prompt settings");
+  if (!me) return;
+  const g = loadGroups().find((x) => x.id === String(req.query.group ?? ""));
+  if (!g || g.nature !== "external" || !canSeeGroup(g, viewerFor(me))) return res.status(404).json({ error: "unknown group" });
+  res.json({ off: g.cockpitPrompt === false });
+});
+
+app.put("/groups/cockpit-prompt", (req, res) => {
+  const me = accountAdmin(req, res, true, "change a group's prompt settings");
+  if (!me) return;
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const flow = cockpitPromptWriteFlow({ groups: loadGroups(), group: b.group, off: b.off, viewer: viewerFor(me) });
+  if (!flow.ok) return res.status(flow.status).json({ error: flow.error });
+  saveGroups(flow.groups);
+  console.log(`groups: cockpit prompt of group ${String(b.group).slice(0, 8)} turned ${flow.off ? "off" : "on"} by ${me.name}`);
+  res.json({ off: flow.off });
+});
+
 // The first-run script of an EXTERNAL group (`src/guest-init.ts`): run once
 // for each new conversation, as that conversation's Unix user. It is a program
 // that will run with a profile's secrets, so who reaches it is `guestInitCaller`.
@@ -11124,6 +11148,18 @@ function pilotPrompt(): string | null {
 }
 
 /**
+ * The cockpit's own prompts for an agent of `groupId`: the pilot prompt and the
+ * opt-in ledger reflex — or neither, for an external group whose admin turned
+ * them off (`cockpitPromptOff`). ONE answer for the spawn and for the panel's
+ * snapshot (`buildPreprompt`), so what is shown is what was passed, and the
+ * staleness fingerprint moves when the option does.
+ */
+function cockpitPromptsFor(groupId: string | null | undefined): { pilot: string | null; ledger: string | null } {
+  if (cockpitPromptOff(loadGroups(), groupId)) return { pilot: null, ledger: null };
+  return { pilot: pilotPrompt(), ledger: ledgerEnabled ? ledgerReflex() : null };
+}
+
+/**
  * The shared-ledger reflex, appended to the pilot prompt ONLY when `ledgerEnabled`
  * is on. Kept OUT of pilot-prompt.md — which is always appended — precisely so it
  * can be gated. Read once from context/ledger-reflex.md.
@@ -11404,6 +11440,7 @@ function factorySkillsFor(sessionId?: string | null): { name: string; release: n
 function buildPreprompt(profileName?: string | null, groupId?: string | null, sessionId?: string | null): PrepromptPart[] {
   const profile = profileName ? getProfile(profileName) : undefined;
   const resolved = effectiveProfile(profile);
+  const cockpit = cockpitPromptsFor(groupId);
   return prepromptParts({
     profileName: profileName ?? null,
     role: resolved?.systemPrompt,
@@ -11419,8 +11456,8 @@ function buildPreprompt(profileName?: string | null, groupId?: string | null, se
       ...Object.keys(factorySecretEnv(sessionId, groupId)),
     ])],
     capabilities: installedCapabilities(),
-    pilotPrompt: pilotPrompt() ?? undefined,
-    ledgerReflex: ledgerEnabled ? ledgerReflex() : null,
+    pilotPrompt: cockpit.pilot ?? undefined,
+    ledgerReflex: cockpit.ledger,
     factorySkills: factorySkillsFor(sessionId),
   });
 }
@@ -11879,9 +11916,9 @@ function makePilot(
   // The RESOLVED names: a profile referencing a secret missing from the vault
   // must not promise the agent a variable that does not exist.
   const note = envVarsNote(Object.keys(secretEnv));
-  const sp = pilotPrompt();
-  // Opt-in only: a live agent gains the reflex at its next (re)spawn.
-  const lr = ledgerEnabled ? ledgerReflex() : null;
+  // Opt-in only: a live agent gains the reflex at its next (re)spawn. Neither
+  // for an external group that turned the cockpit prompt off.
+  const { pilot: sp, ledger: lr } = cockpitPromptsFor(group);
   // A DROPPED agent reads its OWN home's settings.json, which carries no default
   // model — so without an explicit flag it falls back to the CLI's built-in
   // default (Sonnet) instead of the instance default the cockpit picker set (in

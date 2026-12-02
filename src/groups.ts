@@ -54,6 +54,51 @@ export interface Group {
   owner?: string;
   osUser?: string | null;
   createdAt: number;
+  /**
+   * `false` = the agents of this EXTERNAL group are spawned without the
+   * cockpit's own prompt (`cockpitPromptOff`). Absent = sent, the default.
+   * Written by `cockpitPromptWriteFlow` only: `mergeGroupsPut` carries it over
+   * from the stored row and never reads it from a client's list.
+   */
+  cockpitPrompt?: false;
+}
+
+/**
+ * Are the agents of this group spawned WITHOUT the cockpit's own prompt (the
+ * pilot prompt and, when the instance has it on, the ledger reflex)?
+ *
+ * An external group's agent answers a stranger on a door. The cockpit prompt
+ * describes a human piloting from a browser, sibling agents to delegate to and
+ * worktree discipline: none of which is that agent's situation, and all of
+ * which an operator may prefer to replace with a role written for the door.
+ * Only an EXTERNAL group can carry the choice: everywhere else the agent works
+ * for the people of the cockpit and that prompt is how it knows it.
+ */
+export function cockpitPromptOff(groups: readonly Group[], groupId: string | null | undefined): boolean {
+  if (!groupId) return false;
+  const g = groups.find((x) => x.id === groupId);
+  return g?.nature === "external" && g.cockpitPrompt === false;
+}
+
+/**
+ * The write behind `PUT /groups/cockpit-prompt`, transport-free. The caller is
+ * already known to be an admin in a browser; what is left is the group wall
+ * (a group the caller cannot see is a 404, never confirmed) and the nature.
+ */
+export function cockpitPromptWriteFlow(input: {
+  groups: readonly Group[];
+  group: unknown;
+  off: unknown;
+  viewer: Viewer | null;
+}): { ok: true; groups: Group[]; off: boolean } | { ok: false; status: number; error: string } {
+  if (typeof input.off !== "boolean") return { ok: false, status: 400, error: "off must be true or false" };
+  const g = typeof input.group === "string" ? input.groups.find((x) => x.id === input.group) : undefined;
+  if (!g || !canSeeGroup(g, input.viewer)) return { ok: false, status: 404, error: "unknown group" };
+  if (g.nature !== "external") return { ok: false, status: 400, error: "only an external group can drop the cockpit prompt" };
+  const next: Group = { ...g };
+  if (input.off) next.cockpitPrompt = false;
+  else delete next.cockpitPrompt;
+  return { ok: true, groups: input.groups.map((x) => (x.id === g.id ? next : x)), off: input.off };
 }
 
 /** The shared public group every instance starts with. */

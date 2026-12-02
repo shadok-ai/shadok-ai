@@ -592,3 +592,62 @@ test("the nature is chosen at creation and never converted", () => {
   assert.ok(r.ok, "the PUT is not refused…");
   assert.equal(r.ok && r.groups[0].nature, "restricted", "…the nature simply does not move");
 });
+
+// ── An external group can drop the cockpit's own prompt ──
+{
+  const { cockpitPromptOff, cockpitPromptWriteFlow, mergeGroupsPut } = await import("../src/groups.js");
+  const fs = await import("node:fs");
+  const ext = { id: "ext1", name: "Site visitors", nature: "external" as const, members: ["ada"], osUser: null, createdAt: 1 };
+  const team = { id: "team1", name: "Team", nature: "restricted" as const, members: ["ada"], osUser: null, createdAt: 1 };
+  const ada = { name: "ada", role: "admin" as const };
+
+  test("cockpit prompt: sent by default, and only an external group can drop it", () => {
+    assert.equal(cockpitPromptOff([ext, team], "ext1"), false);
+    assert.equal(cockpitPromptOff([{ ...ext, cockpitPrompt: false }, team], "ext1"), true);
+    // The flag on a non-external row (a hand-edited file) changes nothing.
+    assert.equal(cockpitPromptOff([{ ...team, cockpitPrompt: false }], "team1"), false);
+    assert.equal(cockpitPromptOff([{ ...ext, cockpitPrompt: false }], null), false);
+    assert.equal(cockpitPromptOff([{ ...ext, cockpitPrompt: false }], "gone"), false);
+  });
+
+  test("cockpit prompt: the write turns it off and back on, leaving no residue", () => {
+    const off = cockpitPromptWriteFlow({ groups: [ext, team], group: "ext1", off: true, viewer: ada });
+    assert.ok(off.ok);
+    assert.equal(cockpitPromptOff(off.groups, "ext1"), true);
+    assert.deepEqual(off.groups[1], team);
+    const on = cockpitPromptWriteFlow({ groups: off.groups, group: "ext1", off: false, viewer: ada });
+    assert.ok(on.ok);
+    assert.deepEqual(on.groups[0], ext);
+  });
+
+  test("cockpit prompt: refused on another nature, a group the caller cannot see, a non-boolean", () => {
+    const r1 = cockpitPromptWriteFlow({ groups: [ext, team], group: "team1", off: true, viewer: ada });
+    assert.deepEqual([r1.ok, !r1.ok && r1.status], [false, 400]);
+    // An admin has no reach over a group it is not a member of: same answer as a missing one.
+    const r2 = cockpitPromptWriteFlow({ groups: [ext], group: "ext1", off: true, viewer: { name: "grace", role: "admin" } });
+    assert.deepEqual([r2.ok, !r2.ok && r2.status], [false, 404]);
+    const r3 = cockpitPromptWriteFlow({ groups: [ext], group: "nope", off: true, viewer: ada });
+    assert.deepEqual([r3.ok, !r3.ok && r3.status], [false, 404]);
+    const r4 = cockpitPromptWriteFlow({ groups: [ext], group: "ext1", off: "yes", viewer: ada });
+    assert.deepEqual([r4.ok, !r4.ok && r4.status], [false, 400]);
+  });
+
+  test("cockpit prompt: the browser's cosmetic group PUT keeps it and cannot set it", () => {
+    const kept = mergeGroupsPut([{ ...ext, cockpitPrompt: false }], [{ id: "ext1", name: "Renamed" }], "ada");
+    assert.ok(kept.ok);
+    assert.equal(cockpitPromptOff(kept.groups, "ext1"), true);
+    const forged = mergeGroupsPut([ext], [{ id: "ext1", name: "Site visitors", cockpitPrompt: false }], "ada");
+    assert.ok(forged.ok);
+    assert.equal(cockpitPromptOff(forged.groups, "ext1"), false);
+  });
+
+  test("cockpit prompt: the spawn and the panel's snapshot read the same answer", () => {
+    const server = fs.readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+    // One helper decides; a second caller of pilotPrompt() would be a spawn or
+    // a snapshot that ignores the group's choice.
+    assert.equal(server.match(/pilotPrompt\(\)/g)?.length, 2, "pilotPrompt() is called from cockpitPromptsFor only (plus its definition)");
+    assert.match(server, /const \{ pilot: sp, ledger: lr \} = cockpitPromptsFor\(group\)/);
+    assert.match(server, /const cockpit = cockpitPromptsFor\(groupId\)/);
+    assert.match(server, /app\.put\("\/groups\/cockpit-prompt"[\s\S]{0,120}accountAdmin\(req, res, true/);
+  });
+}

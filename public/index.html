@@ -1309,7 +1309,8 @@
   #groupPanelBody .gp-row span { flex: 1; }
   /* Avatar toggle grid: one tile per person (create-group picker + group panel). */
   #gpInit { margin-top: 18px; border-top: 1px solid var(--border, #333); padding-top: 12px; }
-  #gpInit h4 { margin: 0 0 6px; font-size: 13px; }
+  #gpInit h4, #gpPrompt h4 { margin: 0 0 6px; font-size: 13px; }
+  #gpPrompt { margin-top: 18px; border-top: 1px solid var(--border, #333); padding-top: 12px; }
   #gpInit textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 16px; }
   #gpInit .widget-bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
   #gpInit details { margin: 8px 0; font-size: 12px; }
@@ -14945,6 +14946,51 @@
     return (me && me.name) || null;
   }
   /**
+   * Whether an External group's agents are started without the cockpit's own
+   * prompt. Admin-only — a member gets a 403 from `/groups/cockpit-prompt` and
+   * the section simply does not appear.
+   */
+  async function renderGroupPrompt(body, g) {
+    let data = null;
+    try {
+      const r = await fetch("/groups/cockpit-prompt?group=" + encodeURIComponent(g.id));
+      if (!r.ok) return;
+      data = await r.json();
+    } catch { return; }
+    const box = document.createElement("div");
+    box.id = "gpPrompt";
+    body.append(box);
+    const h = document.createElement("h4");
+    h.textContent = "Cockpit prompt";
+    const chk = Object.assign(document.createElement("input"), { type: "checkbox", id: "gpPromptOff", checked: !!data.off });
+    const label = document.createElement("label");
+    label.className = "check";
+    label.append(chk, document.createTextNode(" Do not send the cockpit prompt to this group's agents"));
+    const note = Object.assign(document.createElement("p"), { className: "sec-note", textContent:
+      "Shadok's own instructions are left out: how the cockpit works, what the \u27E6platform \u00B7 time \u00B7 who\u27E7 line opening each message means, how to hand over a file, sibling agents, the ledger reflex. The agent keeps the role of the door's profile, the instance context and the names of its secrets, so that role has to say everything the agent needs. Applies to agents started from now on. One already running has to be reloaded to follow: the cockpit does it by itself once that agent is idle, unless auto-reload is turned off." });
+    const warn = Object.assign(document.createElement("p"), { className: "sec-note warn", hidden: true });
+    chk.addEventListener("change", async () => {
+      chk.disabled = true;
+      warn.hidden = true;
+      try {
+        const r = await fetch("/groups/cockpit-prompt", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ group: g.id, off: chk.checked }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || "could not save (" + r.status + ")");
+        chk.checked = !!j.off;
+      } catch (e) {
+        chk.checked = !chk.checked;
+        warn.textContent = e.message;
+        warn.hidden = false;
+      }
+      chk.disabled = false;
+    });
+    box.append(h, label, note, warn);
+  }
+  /**
    * The first-run script of an External group: a shell script run once for
    * each NEW conversation, as that conversation's own Unix user, before its
    * agent exists. Admin-only — a member gets a 403 from `/groups/init` and the
@@ -15334,7 +15380,7 @@
       foot.hidden = false;
       // The group's doors. Only an External group can be opened to a website.
       // Awaited in turn so the two sections always land in the same order.
-      if (g.nature === "external") renderGroupWidgets(body, g).then(() => renderGroupInit(body, g));
+      if (g.nature === "external") renderGroupWidgets(body, g).then(() => renderGroupPrompt(body, g)).then(() => renderGroupInit(body, g));
       return;
     }
     note("Anyone can see this — it is a label.");
