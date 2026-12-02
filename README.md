@@ -1200,6 +1200,8 @@ of the door's profile, and it is given:
 | `SHADOK_GUEST_KEY` | the conversation: `wa-<number>`, `tg-<id>`, `web-<visitor>` |
 | `SHADOK_GUEST_DOOR` | `whatsapp`, `telegram`, `widget`, or `agent` |
 | `SHADOK_GUEST_DIR` | the conversation's folder (also the working directory) |
+| `SHADOK_GUEST_NAME` | the name the person shows: their WhatsApp or Telegram profile name, or what the site's page passed as `name` for a widget. Empty when the door has none. Chosen by the person (or claimed by the page), never verified |
+| `SHADOK_GUEST_PHONE` | WhatsApp only: the person's number, digits only, when WhatsApp gave it — the conversation key can be an opaque id that carries no number. Empty otherwise |
 | `SHADOK_GROUP_ID` | the group |
 | `SHADOK_SESSION_ID`, `SHADOK_SESSION_KEY`, `SHADOK_PORT` | the agent being prepared: what the scheduler and webhook scripts read |
 

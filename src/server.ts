@@ -325,6 +325,7 @@ import {
   GUEST_INIT_TIMEOUT_MS,
   guestInitCommand,
   guestInitEnv,
+  cleanGuestFact,
   guestInitOf,
   guestInitWriteFlow,
   guestInitAccess,
@@ -5505,6 +5506,9 @@ async function prepareConversation(
     user: string;
     cwd: string;
     door: GuestInitDoor;
+    /** What the door said about the person, when it said anything. */
+    name?: string;
+    phone?: string;
     profile: string | null;
     /** The agent the script prepares the ground for. */
     sessionId: string;
@@ -5532,6 +5536,8 @@ async function prepareConversation(
     conversation,
     door: run.door,
     dir: run.cwd,
+    name: run.name,
+    phone: run.phone,
     session: { id: run.sessionId, port: String(boundPort || START_PORT), key: sessionKeyFor(run.sessionId) },
   });
   recordSecretAudit({
@@ -11011,6 +11017,12 @@ type ClientMessage =
       /** The visitor's client address, for the per-address limit. Believed
        *  only from the widget bridge, which holds the visitor's socket. */
       guestAddress?: string;
+      /** What the door knows about the person — the name they show and, on
+       *  WhatsApp, their number. Believed only from a bridge's socket, and it
+       *  decides nothing: it is handed to the group's first-run script as data
+       *  (`SHADOK_GUEST_NAME`, `SHADOK_GUEST_PHONE`). */
+      guestName?: string;
+      guestPhone?: string;
       cwd?: string;
       resume?: string;
       continue?: boolean;
@@ -14879,6 +14891,11 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
               user: dropUser,
               cwd: effectiveCwd,
               door: isWidgetBridge ? "widget" : isWhatsAppBridge ? "whatsapp" : guestSetup ? "telegram" : "agent",
+              // Only a bridge knows who wrote: any other client's word for it
+              // is dropped, like `guest` itself.
+              ...(isWidgetBridge || isWhatsAppBridge || isTelegramBridge
+                ? { name: cleanGuestFact(msg.guestName), phone: cleanGuestFact(msg.guestPhone) }
+                : {}),
               profile,
               sessionId: id,
               // The agent goes first, and without telling THIS client it was

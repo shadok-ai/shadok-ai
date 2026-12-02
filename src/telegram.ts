@@ -1723,6 +1723,8 @@ export function startTelegram(
                 // the group's home and nothing else — no group, no profile, no
                 // rights — and it is believed only on the bridge's own socket.
                 ...(b.guest ? { guest: true, guestKey: chatId } : {}),
+                // Who wrote, for the group's first-run script.
+                ...(b.guest && b.name ? { guestName: b.name } : {}),
               },
         ),
       );

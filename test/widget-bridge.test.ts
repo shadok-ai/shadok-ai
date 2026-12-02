@@ -160,6 +160,9 @@ test("the first message asks the server to admit, and names widget, visitor and 
   assert.equal(start.guest, true);
   assert.equal(start.guestWidget, W);
   assert.equal(start.guestAddress, ADDR);
+  // What the page claimed about the visitor, for the first-run script.
+  assert.equal(start.guestName, "Ada");
+  assert.equal(start.guestPhone, undefined);
   assert.match(start.guestKey, /^[0-9a-f]{32}$/);
   assert.equal(start.worktree, false);
   assert.equal(start.resume, undefined);

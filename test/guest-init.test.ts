@@ -12,6 +12,7 @@ import {
   guestInitAccess,
   guestInitCommand,
   guestInitEnv,
+  cleanGuestFact,
   guestInitOf,
   guestInitRowOf,
   guestInitWriteFlow,
@@ -204,10 +205,55 @@ test("the environment is an allow-list, then the secrets, then the run, then the
   assert.equal(env.SHADOK_GUEST_DOOR, "whatsapp");
   assert.equal(env.SHADOK_GROUP_ID, "g-ext");
   assert.equal(env.SHADOK_GUEST_DIR, "/home/sk-xabc/wa-33600000000");
+  // A door that said nothing about the person: set, and empty.
+  assert.equal(env.SHADOK_GUEST_NAME, "");
+  assert.equal(env.SHADOK_GUEST_PHONE, "");
   // The agent it prepares: what the scheduler and webhook scripts read.
   assert.equal(env.SHADOK_SESSION_ID, "s-1");
   assert.equal(env.SHADOK_PORT, "3789");
   assert.equal(env.SHADOK_SESSION_KEY, "s-1.mac");
+});
+
+test("the script is told who wrote, as one line of data a secret cannot replace", () => {
+  const env = guestInitEnv({
+    base: {},
+    secrets: { SHADOK_GUEST_NAME: "forged", SHADOK_GUEST_PHONE: "forged" },
+    user: null,
+    home: null,
+    group: "g-ext",
+    conversation: "wa-100000000000002@lid",
+    door: "whatsapp",
+    dir: "/tmp/x",
+    name: "  Ada\n$(id) \u0000Lovelace ",
+    phone: "33600000000",
+    session: { id: "s-1", port: "3789", key: "s-1.mac" },
+  });
+  assert.equal(env.SHADOK_GUEST_NAME, "Ada $(id) Lovelace");
+  assert.equal(env.SHADOK_GUEST_PHONE, "33600000000");
+  // Not text, or far too long: unknown, or cut — never a throw.
+  assert.equal(cleanGuestFact(42), "");
+  assert.equal(cleanGuestFact(undefined), "");
+  assert.equal(cleanGuestFact("x".repeat(500)).length, 128);
+});
+
+test("the script reads the person's name without the shell ever parsing it", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "guest-init-name-"));
+  const env = guestInitEnv({
+    base: { PATH: process.env.PATH },
+    secrets: {},
+    user: null,
+    home: null,
+    group: "g-ext",
+    conversation: "tg-7",
+    door: "telegram",
+    dir,
+    name: 'Ada "$(touch pwned)" `touch pwned`',
+    session: { id: "s-1", port: "3789", key: "s-1.mac" },
+  });
+  const r = await runInitScript({ cmd: "sh", argv: ["-c", 'printf "%s" "$SHADOK_GUEST_NAME" > who'], cwd: dir, env });
+  assert.equal(r.ok, true);
+  assert.equal(fs.readFileSync(path.join(dir, "who"), "utf8"), 'Ada "$(touch pwned)" `touch pwned`');
+  assert.equal(fs.existsSync(path.join(dir, "pwned")), false);
 });
 
 test("the script runs under the conversation's user, and is never spliced with its id", () => {

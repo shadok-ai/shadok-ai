@@ -15031,7 +15031,7 @@
         placeholder: "# sh — e.g.\nmkdir -p notes\nprintf '%s\\n' \"$SHADOK_GUEST_KEY\" > notes/who" });
       box.append(area);
       box.append(el("small", { className: "foot-note", textContent:
-        "Variables: SHADOK_GUEST_KEY (wa-<number>, tg-<id>, web-<id>), SHADOK_GUEST_DOOR (whatsapp, telegram, widget, agent), SHADOK_GUEST_DIR, SHADOK_GROUP_ID, and the agent's SHADOK_SESSION_ID, SHADOK_SESSION_KEY, SHADOK_PORT. A non-zero exit is a failure." }));
+        "Variables: SHADOK_GUEST_KEY (wa-<number>, tg-<id>, web-<id>), SHADOK_GUEST_DOOR (whatsapp, telegram, widget, agent), SHADOK_GUEST_DIR, SHADOK_GUEST_NAME (the name the person shows, unverified; may be empty), SHADOK_GUEST_PHONE (WhatsApp, when known), SHADOK_GROUP_ID, and the agent's SHADOK_SESSION_ID, SHADOK_SESSION_KEY, SHADOK_PORT. A non-zero exit is a failure." }));
       const state = el("p", { className: "sec-note" + (data.last && !data.last.ok ? " warn" : ""), id: "gpInitLast",
         textContent: data.script ? lastRunLine(data.last) : "No script: a new conversation starts its agent at once." });
       box.append(state);

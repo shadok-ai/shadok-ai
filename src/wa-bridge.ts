@@ -560,6 +560,10 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
                 // nothing else.
                 guest: true,
                 guestKey: o.key,
+                // Who wrote, for the group's first-run script: the key may be
+                // an opaque id, so the number travels beside it when known.
+                ...(o.name ? { guestName: o.name } : {}),
+                ...(o.phone ? { guestPhone: o.phone } : {}),
               },
         ),
       );
