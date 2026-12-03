@@ -1119,7 +1119,13 @@ conversation before its agent exists. Design:
   is held back until it succeeds, since `ready` is what makes a bridge deliver
   the person's first message. Asked on a resume too: a server that stopped
   mid-script left the debt on disk. A conversation minted before the script
-  existed is never marked.
+  existed is never marked. The mint decides and saves on the registry as it
+  is AFTER `provisionOsUserFor` — that await lasts seconds, and saving the
+  snapshot read before it erased rows written meanwhile: two agents spawned
+  together, and the first one's row and its debt were lost, so its script was
+  skipped without a word. A NEW agent of a group with a script that owes no
+  run now leaves a run anyway, `ok: false`, `detail: "not run: …"`
+  (`initSkipReason`), and a `guests: first-run script NOT run` log line.
 - **Why after the agent.** It first ran before the spawn. That could prepare
   files, but nothing that belongs to an agent — a schedule, a webhook — since a
   session key is honoured only for a session the server knows; those stayed on

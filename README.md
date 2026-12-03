@@ -1216,6 +1216,8 @@ secrets for the conversation.
   scheduled or opened goes with it, the account is erased, the person is asked
   to write again, and the script runs again at their next message. The panel shows the last run and why it failed; the
   server log has a `guests: first-run script FAILED` line.
+- **A new conversation that does not run the script still leaves a run**,
+  marked *not run* with the reason, so a skip is never silent.
 - **The last 20 runs are kept**, whatever text they ran: date, exit code,
   duration and the last few lines of stderr — on a success too, because a
   script that exits 0 after printing "skipped" prepared nothing. Values the

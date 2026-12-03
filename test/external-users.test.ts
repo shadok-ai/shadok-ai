@@ -6,6 +6,7 @@ import {
   externalUserRow,
   externalUserVerdict,
   externalUsersOfGroup,
+  initSkipReason,
   normalizeExternalUsers,
   withExternalUser,
   withoutExternalUsers,
@@ -94,4 +95,11 @@ test("a malformed row is DROPPED, never repaired", () => {
 test("a row with no createdAt still counts", () => {
   const [r] = normalizeExternalUsers([{ user: "sk-xaaa", unit: unitA }]);
   assert.equal(r.createdAt, 0);
+});
+
+test("initSkipReason names a missing row apart from an account that already existed", () => {
+  assert.match(initSkipReason(undefined), /no row in the account registry/);
+  assert.match(initSkipReason(null), /no row/);
+  assert.match(initSkipReason({}), /already existed/);
+  assert.equal(initSkipReason({ init: "pending" }), "a run is owed");
 });
