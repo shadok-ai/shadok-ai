@@ -117,6 +117,7 @@ import {
   withExternalUser,
   withInitDone,
   withInitPending,
+  initSkipReason,
   withRetiring,
   withoutExternalUsers,
   type ExternalUserRow,
@@ -5463,12 +5464,21 @@ async function ensureExternalUser(
   } catch (e) {
     return { ok: false, why: `could not provision this conversation's user: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (verdict.kind === "new") {
+  // Decide again on the registry as it is NOW. The provisioning above awaits a
+  // `useradd` and a home's seeding — seconds — and another admission, a first-
+  // run script's completion or a teardown mark may have rewritten the file
+  // meanwhile. Saving the snapshot read before it erased their writes: two
+  // agents spawned together into an external group, and the first one's row
+  // (with its first-run debt) was lost, so its script was silently skipped.
+  const fresh = loadExternalUsers();
+  const now = externalUserVerdict(fresh, { user: r.user, unit: r.unit }, Date.now());
+  if (now.kind === "collision") return { ok: false, why: now.why };
+  if (now.kind === "new") {
     // A group with a first-run script owes this conversation one run, and the
     // debt is written WITH the row: a conversation that existed before the
     // script did is never marked, so adding a script changes nothing for the
     // people already talking (`prepareConversation`).
-    const minted = withExternalUser(rows, verdict.row);
+    const minted = withExternalUser(fresh, now.row);
     saveExternalUsers(guestInitOf(loadGuestInits(), g.id) ? withInitPending(minted, r.user) : minted);
     console.log(`guests: minted ${r.user} for one conversation of group ${g.id.slice(0, 8)}`);
   }
@@ -14803,6 +14813,28 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             branch: worktree?.branch ?? null,
           };
           if (!initOwed) send(readyMsg);
+          // A NEW agent of a conversation that owes nothing, in a group that has
+          // a script: say so in the group's runs, or a skip is indistinguishable
+          // from a script nobody configured.
+          if (!initOwed && !resumed && spawnConv && owedGroup?.nature === "external") {
+            const cfg = guestInitOf(loadGuestInits(), owedGroup.id);
+            if (cfg) {
+              const why = initSkipReason(externalUserRow(loadExternalUsers(), owedGroup.id, spawnConv));
+              console.warn(`guests: first-run script NOT run for ${spawnConv} (group ${owedGroup.id.slice(0, 8)}) — ${why}`);
+              saveGuestInits(
+                withInitRun(loadGuestInits(), owedGroup.id, {
+                  at: Date.now(),
+                  ok: false,
+                  conversation: spawnConv,
+                  ms: 0,
+                  code: null,
+                  door: isWidgetBridge ? "widget" : isWhatsAppBridge ? "whatsapp" : guestSetup ? "telegram" : "agent",
+                  scriptAt: cfg.updatedAt,
+                  detail: `not run: ${why}`,
+                }),
+              );
+            }
+          }
           // Mirroring drops an agent into the (admin-owned) Telegram board, so
           // only an admin may enable it. A non-admin's `true` is DROPPED (not a
           // spawn failure — same spirit as a refused parent link); an explicit

@@ -46,7 +46,8 @@ test("ensureExternalUser refuses rather than falls back, in every branch", () =>
   // The row is written only AFTER the account exists, so a failed attempt
   // leaves no claim behind — and the name is derived, so the retry recomputes it.
   assert.ok(body.indexOf("saveExternalUsers(") > provision);
-  assert.match(body, /if \(verdict\.kind === "new"\)/);
+  assert.match(body, /if \(now\.kind === "new"\)/);
+  assert.match(body, /if \(now\.kind === "collision"\) return \{ ok: false, why: now\.why \}/, "re-checked on the fresh registry");
 });
 
 test("deleting an external group removes EVERY conversation's account", () => {

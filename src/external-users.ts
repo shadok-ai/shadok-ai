@@ -131,6 +131,18 @@ export function withInitPending(rows: readonly ExternalUserRow[], user: string):
   return rows.map((r) => (r.user === user ? { ...r, init: "pending" as const } : r));
 }
 
+/**
+ * Why a NEW agent of an external group's conversation did not run the group's
+ * first-run script — written into the group's runs, so a skip leaves a trace
+ * instead of looking like a script nobody configured. A settled debt and a
+ * conversation older than the script both read as "no mark" on the row.
+ */
+export function initSkipReason(row: Pick<ExternalUserRow, "init"> | null | undefined): string {
+  if (!row) return "the conversation has no row in the account registry, so no run was owed";
+  if (row.init === "pending") return "a run is owed"; // not a skip: the caller runs it
+  return "the conversation's account already existed (its script already ran, or it predates the script)";
+}
+
 /** The first-run script succeeded — or there is none left to run (new array). */
 export function withInitDone(rows: readonly ExternalUserRow[], user: string): ExternalUserRow[] {
   return rows.map((r) => {

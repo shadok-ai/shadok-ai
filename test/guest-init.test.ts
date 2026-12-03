@@ -424,3 +424,24 @@ test("every bridge closes on the refusal and tells the person to write again", (
   assert.match(WA, /if \(m\.code === GUEST_INIT_CODE\) noticeTo\(b\.to, "error"\)/);
   assert.match(TG, /if \(m\.code === GUEST_INIT_CODE\) \{[\s\S]*?sendOps\(b, "⚠️ " \+ m\.message, "error"\);[\s\S]*?ws\.close\(\)/);
 });
+
+test("a mint decides and saves on the registry as it is AFTER the provisioning, never the snapshot before it", () => {
+  // The provisioning awaits seconds; saving the earlier snapshot erased any
+  // row written meanwhile — two agents spawned together into an external
+  // group, and the first one's first-run debt vanished with its row.
+  const fn = SERVER.slice(SERVER.indexOf("async function ensureExternalUser("), SERVER.indexOf("const preparingSessions"));
+  const provisioned = fn.indexOf("await provisionOsUserFor(g, conversation);");
+  const reread = fn.indexOf("const fresh = loadExternalUsers();");
+  assert.ok(provisioned > 0 && reread > provisioned, "the registry is read again after the await");
+  assert.match(fn.slice(reread), /externalUserVerdict\(fresh,/);
+  assert.match(fn.slice(reread), /withExternalUser\(fresh, now\.row\)/);
+  assert.doesNotMatch(fn.slice(provisioned), /withExternalUser\(rows,/, "never the pre-await snapshot");
+});
+
+test("a new agent that owes no run, in a group with a script, leaves a run saying why", () => {
+  const at = SERVER.indexOf("if (!initOwed) send(readyMsg);");
+  const block = SERVER.slice(at, at + 1800);
+  assert.match(block, /if \(!initOwed && !resumed && spawnConv && owedGroup\?\.nature === "external"\)/);
+  assert.match(block, /guestInitOf\(loadGuestInits\(\), owedGroup\.id\)/);
+  assert.match(block, /withInitRun\(loadGuestInits\(\), owedGroup\.id, \{[\s\S]*?ok: false,[\s\S]*?detail: `not run: \$\{why\}`/);
+});
