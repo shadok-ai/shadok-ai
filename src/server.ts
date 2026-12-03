@@ -1169,12 +1169,8 @@ function cronGuardEnv(sessionId: string, target: SessionTarget): GuardEnvPlan {
   // channel is what names the conversation, and it is also what
   // `resolveCronTarget` resolved `target` from, so the guard and the agent read
   // the same one.
-  const secrets = agentSecretEnv(
-    target.profile,
-    profile?.secrets,
-    target.group,
-    guestConversationKey(loadChannels().find((c) => c.sessionId === sessionId)),
-  );
+  const conversation = guestConversationKey(loadChannels().find((c) => c.sessionId === sessionId));
+  const secrets = agentSecretEnv(target.profile, profile?.secrets, target.group, conversation);
   // WHO the guard runs as (invariant 60). It used to be the SERVER — root, in
   // multi-tenant — with the server's whole environment: a root shell for
   // anyone able to write a cron, holding the GUI password and every token the
@@ -1189,8 +1185,13 @@ function cronGuardEnv(sessionId: string, target: SessionTarget): GuardEnvPlan {
       target.group,
       loadGroups(),
       commonsOsUser({ migrated: groupsMigrated, mode: DEPLOYMENT_MODE }),
+      // The conversation too: in an external group it IS the unit, and without
+      // it the resolution refuses — every guard of such an agent was skipped as
+      // "the agent's group no longer exists" while group and agent were alive.
+      conversation,
     );
-    if (!who.ok) return { ok: false, detail: "the agent's group no longer exists — check not run" };
+    if (!who.ok)
+      return { ok: false, detail: `${who.why ?? "the agent's group no longer exists"} — check not run` };
     user = who.user;
   }
   const env = cronCheckEnv({

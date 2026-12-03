@@ -202,3 +202,25 @@ test("/live says which group each agent landed in", () => {
   assert.match(live, /\.\.\.groupOf\(s\.id\)/);
   assert.match(live, /\.\.\.groupOf\(c\.sessionId\)/);
 });
+test("every osUserForChannelGroup call in the server names the conversation", () => {
+  // Without it an external group's resolution refuses, and each caller words
+  // that refusal as "the agent's group no longer exists": a cron guard of such
+  // an agent was skipped on every fire while group and agent were alive, and
+  // the file routes refused it the same way. Count the arguments of each call.
+  const code = SRC.replace(/\/\/[^\n]*/g, ""); // a comment's commas are not arguments
+  const calls = [...code.matchAll(/osUserForChannelGroup\(/g)].map((m) => {
+    let depth = 0;
+    let args = 1;
+    for (let i = m.index! + m[0].length - 1; i < code.length; i++) {
+      const ch = code[i];
+      if (ch === "(" || ch === "[" || ch === "{") depth++;
+      else if (ch === ")" || ch === "]" || ch === "}") {
+        depth--;
+        if (depth === 0) return { at: m.index!, args, text: code.slice(m.index!, i + 1) };
+      } else if (ch === "," && depth === 1 && code.slice(i + 1).trimStart()[0] !== ")") args++;
+    }
+    return { at: m.index!, args: 0, text: "" };
+  });
+  assert.ok(calls.length >= 3, "the call sites are still found");
+  for (const c of calls) assert.equal(c.args, 4, `missing the conversation: ${c.text.replace(/\s+/g, " ")}`);
+});
