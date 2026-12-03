@@ -23,7 +23,7 @@ import {
   loadTgDelivered,
   saveTgDelivered,
 } from "./channels.js";
-import { replayPlan, replayHeader, advanceMark, type DeliveredMark } from "./tg-replay.js";
+import { replayPlan, replayHeader, advanceMark, isMirrorable, type DeliveredMark } from "./tg-replay.js";
 import { triggerSummary } from "./channel-triggers.js";
 import { secretNames, setSecret, deleteSecret, secretWriteVerdict, secretNameRefusal, MT_CLAUDE_OAUTH_TOKEN_NAME } from "./secrets.js";
 import { MAIN_GROUP_ID } from "./groups.js";
@@ -1747,7 +1747,10 @@ export function startTelegram(
           if (b.backfill) {
             b.backfill = false;
             b.replayFrom = null;
-            const turns = all.slice(-15);
+            // Filtered BEFORE the slice, so a compaction summary (or a web-only
+            // card) does not take one of the fifteen places — same rule as the
+            // reconnect's replay (`isMirrorable`).
+            const turns = all.filter(isMirrorable).slice(-15);
             if (!turns.length) break;
             send(b, `— history resumed (last ${turns.length} exchanges) —`);
             for (const t of turns) {

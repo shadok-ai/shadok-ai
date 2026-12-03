@@ -60,6 +60,8 @@ export interface ReplayTurn {
   at?: number;
   origin?: string;
   from?: string;
+  /** A compaction summary (`HistoryTurn.compaction`) — see `isMirrorable`. */
+  compaction?: true;
 }
 
 export interface ReplayPlan {
@@ -77,6 +79,23 @@ export interface ReplayPlan {
  * a path that may be gone; the text around it comes back and says there was one.
  */
 const MIRRORED_ROLES = new Set(["user", "assistant"]);
+
+/**
+ * May this history turn be posted into a Telegram chat at all? The ONE rule
+ * shared by both replays — a fresh topic's `backfill` and a reconnect's gap —
+ * so they cannot drift apart on what a topic shows.
+ *
+ * A compaction summary is refused. Claude Code writes it as a USER message
+ * (`isCompactSummary`) when it compacts, so it rides the `history` frame like
+ * a prompt — and a topic showed it as one: thousands of characters of "This
+ * session is being continued from a previous conversation…", split over
+ * several messages, under a 👤 label as if the operator had typed it. The live
+ * tail never streams it, and the web folds it into a closed box; Telegram has
+ * no fold, so it shows nothing, which is what the live path already did.
+ */
+export function isMirrorable(t: ReplayTurn): boolean {
+  return MIRRORED_ROLES.has(t.role) && !t.compaction && typeof t.text === "string" && !!t.text.trim();
+}
 
 /**
  * The messages a reattaching bridge should post, given what it had already
@@ -105,7 +124,7 @@ export function replayPlan(
   if (!mark) return { post: [], dropped: 0 };
   const after = turns.filter(
     (t) =>
-      MIRRORED_ROLES.has(t.role) && typeof t.at === "number" && t.at > mark.at && typeof t.text === "string" && !!t.text.trim(),
+      isMirrorable(t) && typeof t.at === "number" && t.at > mark.at,
   );
   // Only at the HEAD: the same sentence sent again later is a real message and
   // must survive. Dropping every match would make a repeated prompt vanish.
