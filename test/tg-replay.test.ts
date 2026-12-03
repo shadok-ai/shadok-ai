@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { advanceMark, replayHeader, replayPlan, REPLAY_CAP, type ReplayTurn } from "../src/tg-replay.js";
+import { advanceMark, isMirrorable, replayHeader, replayPlan, REPLAY_CAP, type ReplayTurn } from "../src/tg-replay.js";
 
 /** A transcript around one gap: two turns delivered before it, two inside. */
 const T = (at: number, role: string, text: string, extra: Partial<ReplayTurn> = {}): ReplayTurn => ({
@@ -192,4 +192,36 @@ test("a lost echo is named, and only for a channel that has a mirror to miss", (
   assert.match(fn, /telegramBridgeAttached\(s\)\) return;/);
   assert.match(fn, /\?\.telegram\) return;/);
   assert.match(SRV, /if \(origin !== "telegram"\) warnMirrorGap\(session, origin\);/);
+});
+
+// ── Compaction summaries never reach a chat ─────────────────────────────────
+
+const SUMMARY = "This session is being continued from a previous conversation that ran out of context. ".repeat(80);
+
+test("a compaction summary is not mirrorable — it is not a prompt anyone typed", () => {
+  assert.equal(isMirrorable({ role: "user", text: SUMMARY, at: 1, compaction: true }), false);
+  assert.equal(isMirrorable({ role: "user", text: "a real prompt", at: 1 }), true);
+  assert.equal(isMirrorable({ role: "assistant", text: "an answer", at: 1 }), true);
+});
+
+test("a reconnect skips a compaction that happened during the gap, and keeps the rest", () => {
+  const turns = [
+    T(3000, "user", "before compacting"),
+    T(3500, "user", SUMMARY, { compaction: true }),
+    T(4000, "assistant", "answer after compacting"),
+  ];
+  assert.deepEqual(
+    replayPlan(turns, { at: 1 }).post.map((t) => t.text),
+    ["before compacting", "answer after compacting"],
+  );
+});
+
+test("a skipped compaction is not counted as a dropped message either", () => {
+  const turns = [T(3500, "user", SUMMARY, { compaction: true }), T(4000, "assistant", "ok")];
+  assert.equal(replayPlan(turns, { at: 1 }, 1).dropped, 0);
+});
+
+test("a fresh topic's backfill goes through the same rule, before taking its fifteen", () => {
+  const hist = TG.slice(TG.indexOf('case "history"'), TG.indexOf('case "ready"'));
+  assert.match(hist, /all\.filter\(isMirrorable\)\.slice\(-15\)/);
 });
