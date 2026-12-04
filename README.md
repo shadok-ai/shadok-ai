@@ -1046,6 +1046,10 @@ from the phone's *Linked devices* list too.
   is looked up; if it still can't be told, it counts as not listed. The list is
   read live, applies to people who already have an agent too, and can be set
   while the door is shut (`PUT /whatsapp/allow`, `{numbers, message}`).
+  Under it, **Turned away** lists who the list refused: the number (or "hidden
+  by WhatsApp"), their WhatsApp name, how many messages, when — never what they
+  wrote. **Allow** adds a number to the list in one click; **Clear** empties it
+  (`DELETE /whatsapp/refused`). One row per sender, the 200 most recent.
 - **A guest can only talk.** Nothing typed in WhatsApp is a command: a message
   starting with `/clear` or `/login` reaches the agent as text, and the server
   refuses a command from WhatsApp anyway. Groups, status, channels, calls and

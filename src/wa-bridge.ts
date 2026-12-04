@@ -12,6 +12,7 @@ import { contentTypeFor, telegramPhotoable } from "./download.js";
 import type { Inbox, InboxEntry } from "./wa-inbox.js";
 import { refusalDue, WA_ALLOW_NONE, WA_REFUSAL_EVERY_MS, waAllowVerdict, type WaAllow } from "./wa-allow.js";
 import type { WhatsAppHandle } from "./whatsapp.js";
+import type { RefusedLog } from "./wa-refused.js";
 
 /**
  * The WhatsApp bridge: anyone who writes to the linked number talks to an agent
@@ -58,6 +59,9 @@ export interface WaBridgeDeps {
   /** The door's allowlist (`src/wa-allow.ts`), read LIVE like `setup`.
    *  Absent = no list: everyone the open door admits. */
   allow?: () => WaAllow;
+  /** Where a sender the allowlist turned away is recorded (`src/wa-refused.ts`)
+   *  — who, how often, when; never what they wrote. */
+  refused?: Pick<RefusedLog, "note">;
   channels: {
     load(): { sessionId: string; whatsapp?: WaBinding | null; profile?: string | null; name?: string }[];
     upsert(patch: { sessionId: string; whatsapp?: WaBinding; name?: string }): void;
@@ -899,9 +903,14 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
    * stranger cannot make the linked number send in bursts, and two
    * auto-responders cannot answer each other for ever. No line set = silence.
    */
-  const refuseSender = (m: WaInbound, allow: WaAllow, now: number) => {
-    log("whatsapp: a number not on the allowlist wrote — nothing started");
+  const refuseSender = (m: WaInbound, allow: WaAllow, phone: string | null, now: number) => {
+    log("whatsapp: a number not on the allowlist wrote — nothing started (listed in the WhatsApp panel)");
     const to = bareJid(m.chat);
+    try {
+      d.refused?.note({ phone, address: phone ? null : to, name: m.pushName, at: now });
+    } catch {
+      /* a log that cannot be written must not stop the refusal */
+    }
     if (!to || !allow.message) return;
     for (const [j, at] of refusalNoticed) if (now - at > WA_REFUSAL_EVERY_MS) refusalNoticed.delete(j);
     if (!refusalDue(refusalNoticed.get(to), now)) return;
@@ -929,7 +938,7 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
     let phone: string | null = null;
     if (allow.numbers.length) {
       phone = await phoneOf(m, account);
-      if (waAllowVerdict(allow, phone) === "refused") return refuseSender(m, allow, now);
+      if (waAllowVerdict(allow, phone) === "refused") return refuseSender(m, allow, phone, now);
     }
     // A stub copy of a message already received says nothing: the person was
     // heard, and asking for a resend would only send it twice.

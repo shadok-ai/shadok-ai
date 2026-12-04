@@ -124,6 +124,7 @@ import {
 } from "./external-users.js";
 import { startWaBridge, type WaBridge } from "./wa-bridge.js";
 import { openInbox, waStateDir } from "./wa-inbox.js";
+import { openRefusedLog, type RefusedLog } from "./wa-refused.js";
 import { waSessionDir } from "./wa-transport.js";
 import { linkView } from "./wa-link.js";
 import { loadBaileysFactory, qrLoaderFrom, qrSvg } from "./wa-baileys.js";
@@ -9106,6 +9107,8 @@ async function telegramState(viewer: Viewer | null = null) {
 const waFake = process.env.SHADOK_WA_FAKE === "1" ? makeFakeTransport() : null;
 let waHandleRef: WhatsAppHandle | null = null;
 let waBridgeRef: WaBridge | null = null;
+/** The senders the allowlist turned away (src/wa-refused.ts), for the panel. */
+let waRefusedRef: RefusedLog | null = null;
 const waHandle = (): WhatsAppHandle | null => waHandleRef;
 let waLibRef: WaLibrary | null = null;
 const waLib = (): WaLibrary | null => waLibRef;
@@ -9139,6 +9142,7 @@ function startWhatsAppHandle(): void {
   // origin and the WhatsApp guest door from the CONNECTION (invariant 61).
   const handle = waHandleRef;
   const stateDir = waStateDir(os.homedir(), instanceKey());
+  waRefusedRef = openRefusedLog(path.join(waFake ? `${stateDir}-fake` : stateDir, "refused.json"));
   waBridgeRef = startWaBridge({
     handle,
     connect: () => {
@@ -9149,6 +9153,7 @@ function startWhatsAppHandle(): void {
     },
     setup: () => waGuestSetupForCwd(loadConfig(), process.cwd()),
     allow: () => waAllowForCwd(loadConfig(), process.cwd()),
+    refused: waRefusedRef,
     channels: { load: loadChannels, upsert: upsertChannel },
     inbox: openInbox(path.join(waFake ? `${stateDir}-fake` : stateDir, "inbox.json")),
     sessionAlive: (id) => tmuxHasSession("sk-" + id),
@@ -9196,6 +9201,8 @@ app.get("/whatsapp", async (req, res) => {
   // The allowlist and its refusal line: people's phone numbers, so drawn for a
   // PERSON's browser only, like the QR — never to an agent's key.
   if (forPerson) out.allow = waAllowForCwd(loadConfig(), process.cwd());
+  // Who the list turned away — numbers too, so the same rule.
+  if (forPerson) out.refused = waRefusedRef?.list() ?? [];
   out.guestGroups = guestGroupChoices(loadGroups(), viewerFor(currentAccount(req))).map((g) => ({ id: g.id, name: g.name }));
   // Before the first Link: the panel says that Link downloads the library.
   out.library = waLib()?.status();
@@ -9300,7 +9307,16 @@ app.put("/whatsapp/allow", (req, res) => {
   const parsed = parseWaAllow(req.body);
   if (!parsed.ok) return res.status(400).json({ error: parsed.error });
   setWaAllowForCwd(loadConfig(), process.cwd(), parsed.allow);
+  // A number let in is no longer "refused": its row would only mislead.
+  waRefusedRef?.forgetListed(parsed.allow.numbers);
   res.json({ allow: waAllowForCwd(loadConfig(), process.cwd()) });
+});
+
+// Forget who the allowlist turned away (the panel's Clear).
+app.delete("/whatsapp/refused", (req, res) => {
+  if (!accountAdmin(req, res, true, "view or change the WhatsApp link")) return;
+  waRefusedRef?.clear();
+  res.json({ ok: true });
 });
 
 // ── Web widgets: the record (design 2026-11-30, decisions 1 and 10) ────────

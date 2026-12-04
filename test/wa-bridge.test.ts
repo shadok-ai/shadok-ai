@@ -10,6 +10,8 @@ import { openInbox } from "../src/wa-inbox.js";
 import { upsertInto, type Channel } from "../src/channels.js";
 import { guestNotice, type GuestSetup } from "../src/tg-guests.js";
 import type { WaAllow } from "../src/wa-allow.js";
+import type { RefusedSender } from "../src/wa-refused.js";
+import { noteRefused } from "../src/wa-refused.js";
 
 // The bridge end to end, with NO network and NO phone: the scripted fake
 // transport stands for WhatsApp, and a fake server socket stands for our own
@@ -101,6 +103,7 @@ async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; ser
   const lines: string[] = [];
   let setup = o.setup ?? OPEN;
   let allow = o.allow;
+  let refused: RefusedSender[] = [];
   const handle = startWhatsApp({ sessionDir: path.join(root, "session"), refusal: null, loadFactory: async () => fake.factory, log: () => {} });
   const inbox = openInbox(path.join(root, "state", "inbox.json"), { log: () => {} });
   const mediaDir = path.join(root, "group-media");
@@ -111,6 +114,7 @@ async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; ser
     connect: server.connect,
     setup: () => setup,
     allow: () => allow ?? { numbers: [], message: "" },
+    refused: { note: (e) => void (refused = noteRefused(refused, e)) },
     channels: { load: () => server.channels, upsert: (p) => void (server.channels = upsertInto(server.channels, p)) },
     inbox,
     sessionAlive: o.alive ?? (() => false),
@@ -147,6 +151,7 @@ async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; ser
     agentFiles,
     setSetup: (s: GuestSetup) => void (setup = s),
     setAllow: (a: WaAllow) => void (allow = a),
+    refused: () => refused,
     async link() {
       handle.link();
       await tick();
@@ -1117,5 +1122,29 @@ test("allowlist: a message already in the inbox from a number not listed is drop
   assert.equal(w.server.sockets.length, 0);
   assert.deepEqual(w.inbox.pending(), []);
   assert.deepEqual(w.fake.sent, [], "the refusal line is said at receipt only");
+  await w.stop();
+});
+
+test("allowlist: who was turned away is recorded — number, name, count; never the words", async () => {
+  const w = await world({ allow: ONLY_GRACE });
+  await w.link();
+  const other = { chat: "100000000000002@lid", chatAlt: "33622222222@s.whatsapp.net", pushName: "Edsger" };
+  say(w, "secret words", { id: "R1", ...other });
+  await tick();
+  say(w, "again", { id: "R2", ...other });
+  await tick();
+  w.fake.script.deliver({ chat: "100000000000003@lid", text: "hidden", pushName: "Anon" });
+  await tick();
+  say(w, "hello", { id: "R3" }); // Grace, listed: not recorded
+  await tick();
+  const r = w.refused();
+  assert.deepEqual(
+    r.map((x) => ({ phone: x.phone, address: x.address, name: x.name, count: x.count })),
+    [
+      { phone: null, address: "100000000000003@lid", name: "Anon", count: 1 },
+      { phone: "33622222222", address: undefined, name: "Edsger", count: 2 },
+    ],
+  );
+  assert.ok(!JSON.stringify(r).includes("secret words"));
   await w.stop();
 });
