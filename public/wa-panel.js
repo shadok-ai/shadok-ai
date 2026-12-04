@@ -224,3 +224,30 @@ export function waAllowModel(view) {
       } A sender whose number WhatsApp hides is treated as not listed.`;
   return { show: !!a, numbers: list.map((n) => `+${n}`).join("\n"), message, note };
 }
+
+/**
+ * The senders the allowlist turned away (`refused` in `GET /whatsapp`, from
+ * src/wa-refused.ts), as the panel lists them: most recent first, a number
+ * shown with its `+` and offered to the list, a hidden number said as such
+ * (nothing to add — the list holds numbers).
+ *
+ * @param {Record<string, any> | null | undefined} view `GET /whatsapp`
+ * @param {number} now
+ * @returns {{ show: boolean, rows: { phone: string | null, who: string, detail: string }[] }}
+ */
+export function waRefusedModel(view, now) {
+  const v = view && typeof view === "object" ? view : {};
+  const list = Array.isArray(v.refused) ? v.refused.filter((r) => r && typeof r === "object") : [];
+  const rows = list.map((r) => {
+    const phone = typeof r.phone === "string" && r.phone ? r.phone : null;
+    const name = typeof r.name === "string" && r.name ? r.name : "";
+    const num = phone ? `+${phone}` : "number hidden by WhatsApp";
+    const n = Number(r.count) || 1;
+    return {
+      phone,
+      who: name ? `${num} · ${name}` : num,
+      detail: `${n} message${n === 1 ? "" : "s"} · last ${agoText(Number(r.last) || now, now)}`,
+    };
+  });
+  return { show: rows.length > 0, rows };
+}

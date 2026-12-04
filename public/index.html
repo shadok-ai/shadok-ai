@@ -4444,6 +4444,12 @@
           <textarea id="waAllowMessage" rows="2" placeholder="Hello! This number only answers registered contacts."></textarea>
           <div style="display:flex;justify-content:flex-end"><button id="waAllowSave" type="button">Save list</button></div>
           <p class="check-hint" id="waAllowNote"></p>
+          <!-- Who the list turned away (src/wa-refused.ts); waRefusedModel decides. -->
+          <div id="waRefused" style="margin-top:12px" hidden>
+            <span class="label" style="display:block">Turned away <span class="check-hint">— numbers not on the list that wrote; what they wrote is not kept</span></span>
+            <ul id="waRefusedList" style="list-style:none;margin:4px 0;padding:0;font-size:13px"></ul>
+            <div style="display:flex;justify-content:flex-end"><button id="waRefusedClear" type="button">Clear</button></div>
+          </div>
         </div>
       </div>
       <div class="wa-actions">
@@ -4962,7 +4968,8 @@
   import { pickChannelSource, dirKey, serverSwapped } from "/channel-store.js?v=__ASSET_V__";
   import { MODEL_CHOICES, composeModel } from "/model-choice.js?v=__ASSET_V__";
   import { EFFORT_CHOICES, effortLabel } from "/effort-choice.js?v=__ASSET_V__";
-  import { waPanelModel, waGuestsModel, waAllowModel } from "/wa-panel.js?v=__ASSET_V__";
+  import { waPanelModel, waGuestsModel, waAllowModel, waRefusedModel } from "/wa-panel.js?v=__ASSET_V__";
+  window.waRefusedModel = waRefusedModel;
   window.waPanelModel = waPanelModel;
   window.waGuestsModel = waGuestsModel;
   window.waAllowModel = waAllowModel;
@@ -5241,6 +5248,7 @@
     waPanelModel: () => ({ tone: "err", status: "Loading…", blocks: [], actions: [], text: {} }),
     waGuestsModel: () => ({ show: false, on: false, group: "", profile: "", canOpen: false, note: "" }),
     waAllowModel: () => ({ show: false, numbers: "", message: "", note: "" }),
+    waRefusedModel: () => ({ show: false, rows: [] }),
     // Before the module lands, assume no update state — never a false badge.
     claudeUpdateState: () => null,
     profileBlurb: () => "",
@@ -19272,9 +19280,66 @@
   // server only when its value changed and nobody is typing in it.
   let waAllowShown = null;
   let waAllowDirty = false;
+  // The refused senders: repainted only when the server's list changed, so a
+  // poll never swaps a button out from under a click.
+  let waRefusedShown = null;
+  let waAllowView = null;
+  function renderWaRefused(view) {
+    const m = window.waRefusedModel(view, Date.now());
+    $("waRefused").hidden = !m.show;
+    const key = JSON.stringify(view.refused || []);
+    if (key === waRefusedShown) return;
+    waRefusedShown = key;
+    const ul = $("waRefusedList");
+    ul.innerHTML = "";
+    for (const r of m.rows) {
+      const li = document.createElement("li");
+      li.style.cssText = "display:flex;align-items:center;gap:8px;padding:3px 0";
+      const text = document.createElement("span");
+      text.style.flex = "1";
+      text.textContent = `${r.who} — ${r.detail}`;
+      li.appendChild(text);
+      if (r.phone) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = "Allow";
+        b.title = "Add this number to the allowed numbers";
+        b.addEventListener("click", () => allowRefused(r.phone));
+        li.appendChild(b);
+      }
+      ul.appendChild(li);
+    }
+  }
+  async function allowRefused(phone) {
+    // Someone is editing the list: add the line there and leave the Save to them.
+    if (waAllowDirty) {
+      const t = $("waAllowNumbers");
+      t.value = `${t.value.replace(/\s+$/, "")}${t.value.trim() ? "\n" : ""}+${phone}`;
+      return;
+    }
+    const a = (waAllowView && waAllowView.allow) || { numbers: [], message: "" };
+    const r = await fetch("/whatsapp/allow", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ numbers: [...(a.numbers || []), phone], message: a.message || "" }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(body.error || "update failed");
+    waAllowShown = null;
+    waRefusedShown = null;
+    refreshWhatsApp();
+  }
+  $("waRefusedClear").addEventListener("click", async () => {
+    const r = await fetch("/whatsapp/refused", { method: "DELETE" });
+    if (!r.ok) return alert((await r.json().catch(() => ({}))).error || "clear failed");
+    waRefusedShown = null;
+    refreshWhatsApp();
+  });
   function renderWaAllow(view) {
     const a = window.waAllowModel(view);
+    waAllowView = view;
     $("waAllow").hidden = !a.show;
+    if (a.show) renderWaRefused(view);
     if (!a.show || waAllowDirty) return;
     const key = JSON.stringify(view.allow);
     if (key === waAllowShown) return;
