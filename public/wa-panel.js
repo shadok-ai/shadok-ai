@@ -203,3 +203,24 @@ export function waGuestsModel(view) {
       : "Shut: a message to this number gets no reply and starts nothing — for new and known senders alike. Existing agents are kept and answer again once it is open.";
   return { show: linked, on, group, profile, canOpen, note };
 }
+
+/**
+ * The allowlist form (`PUT /whatsapp/allow`, src/wa-allow.ts): what the two
+ * fields hold and what the line under them says. Shown with the guest door;
+ * the server sends `allow` to a person's browser only.
+ *
+ * @param {Record<string, any> | null | undefined} view `GET /whatsapp`
+ * @returns {{ show: boolean, numbers: string, message: string, note: string }}
+ */
+export function waAllowModel(view) {
+  const v = view && typeof view === "object" ? view : {};
+  const a = v.allow && typeof v.allow === "object" ? v.allow : null;
+  const list = a && Array.isArray(a.numbers) ? a.numbers.filter((n) => typeof n === "string" && n) : [];
+  const message = a && typeof a.message === "string" ? a.message : "";
+  const note = !list.length
+    ? "No list: every number that writes gets an agent (within the door's limits). Add numbers to admit only those."
+    : `Only ${list.length === 1 ? "this number" : `these ${list.length} numbers`} reach an agent. Any other number gets nothing started, ${
+        message ? "and the message below — once a day at most." : "and no answer (no message set)."
+      } A sender whose number WhatsApp hides is treated as not listed.`;
+  return { show: !!a, numbers: list.map((n) => `+${n}`).join("\n"), message, note };
+}

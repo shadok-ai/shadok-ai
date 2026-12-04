@@ -1036,6 +1036,16 @@ from the phone's *Linked devices* list too.
   people an hour by default, counted per group (see the Telegram door above for
   the numbers and how to change them). Someone turned away hears one line and is
   invited back later; someone you are already talking to is never turned away.
+- **An allowlist of numbers, if you want one.** Under the door, *Allowed
+  numbers* takes one number per line with its country code (`+33 6 12 34 56
+  78`; a national `06…` is refused because the country can't be guessed). Empty
+  means everyone, as before. With numbers in it, only those reach an agent; any
+  other number starts nothing, isn't marked read, and gets the free-text
+  *Message to any other number* (at most once a day per number, none if the
+  field is empty). A sender whose number WhatsApp hides behind an internal id
+  is looked up; if it still can't be told, it counts as not listed. The list is
+  read live, applies to people who already have an agent too, and can be set
+  while the door is shut (`PUT /whatsapp/allow`, `{numbers, message}`).
 - **A guest can only talk.** Nothing typed in WhatsApp is a command: a message
   starting with `/clear` or `/login` reaches the agent as text, and the server
   refuses a command from WhatsApp anyway. Groups, status, channels, calls and

@@ -14,7 +14,7 @@ import type { WaInbound } from "./wa-guests.js";
  *
  * Step 2 adds the message-carrying half: inbound `message` events (already
  * reduced to the library-neutral `WaInbound`), `sendText`, `setTyping`, `markRead`
- * and `resolveLid`. Files (`sendFile`) arrive with step 3.
+ * `resolveLid` and `resolvePn`. Files (`sendFile`) arrive with step 3.
  */
 
 export type WaTransportEvent =
@@ -49,6 +49,10 @@ export interface WaTransport {
   /** The LID the transport knows for a phone-number address, or null — what
    *  lets a PN-only message find a person already bound under their LID. */
   resolveLid(pn: string): Promise<string | null>;
+  /** The phone-number address the transport knows for a LID, or null — what
+   *  lets the door's allowlist (`src/wa-allow.ts`) judge a person WhatsApp
+   *  addressed by their LID alone. */
+  resolvePn(lid: string): Promise<string | null>;
   /** The bytes of a medium received in THIS process (step 3). Only a recent
    *  message can be fetched — the library's message is not kept across a
    *  restart — so the bridge downloads at receipt. */

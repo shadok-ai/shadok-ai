@@ -11,6 +11,9 @@ const STUB_MESSAGING = {
   async resolveLid() {
     return null;
   },
+  async resolvePn() {
+    return null;
+  },
   async downloadMedia(): Promise<Uint8Array> {
     throw new Error("no media");
   },
@@ -38,6 +41,9 @@ export async function loadGood(): Promise<WaTransportFactory> {
       },
       async resolveLid(pn) {
         return pn === "33611111111@s.whatsapp.net" ? "100000000000001@lid" : null;
+      },
+      async resolvePn(lid) {
+        return lid === "100000000000001@lid" ? "33611111111@s.whatsapp.net" : null;
       },
       async downloadMedia(id) {
         return Buffer.from(`bytes-of-${id}`);

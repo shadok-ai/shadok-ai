@@ -859,8 +859,8 @@ Plan: `docs/superpowers/plans/2026-11-24-whatsapp-guests-text.md`.
 - **The seam's message half.** `WaTransport` gains an inbound `message` event
   (already reduced to the library-neutral `WaInbound` by `inboundOf` in the
   adapter: `remoteJid` / `remoteJidAlt`, stub type 2 = unreadable, `notify` =
-  live, a disappearing message unwrapped), `sendText`, `setTyping`, `markRead`
-  and `resolveLid` (the library's LID↔PN store). They cross the worker as calls with
+  live, a disappearing message unwrapped), `sendText`, `setTyping`, `markRead`,
+  `resolveLid` and its reverse `resolvePn` (the library's LID↔PN store). They cross the worker as calls with
   answers. The handle (`whatsapp.ts`) hands messages to its listeners, counts one
   as a sign of life, sends only through the CURRENT transport while `connected`,
   and offers `whenConnected(ms)` / `onConnected` so an answer waits out a dropped
@@ -944,6 +944,22 @@ Plan: `docs/superpowers/plans/2026-11-24-whatsapp-guests-text.md`.
   (`handOver`) so the last door to close is the one that removes it. Read live on
   every message: shut is silence — no spawn, no line, nothing queued — for new and
   known senders alike, and existing agents are kept.
+- **The allowlist** (`src/wa-allow.ts`, `PUT /whatsapp/allow`, admin +
+  browser-only): `config.whatsappAllow[cwd]` = `{numbers, message}`, its own key
+  beside the door because `GuestSetup` is Telegram's shared shape and has no use
+  for phone numbers. Empty = no list (the door's old behaviour). Non-empty is a
+  whitelist that **fails closed**: `onMessage` establishes the sender's number
+  (the `@s.whatsapp.net` address among `chat`/`chatAlt`, else the seam's
+  `resolvePn` — Baileys' `lidMapping.getPNForLID` — else the number a binding
+  kept beside its LID) and a number it cannot establish counts as not listed.
+  Judged BEFORE anything else is done for the message (no resend notice, no
+  download, no inbox entry, no read receipt); `deliver` judges again, so an entry
+  queued before the list was set is dropped silently. The refusal line is the
+  operator's free text, at most once per address per 24 h (`refusalDue`) — a
+  stranger must not make the linked number send in bursts, and two
+  auto-responders must not answer each other. Read live; known senders are
+  judged like new ones. `GET /whatsapp` carries `allow` for a person's browser
+  only (phone numbers, like the QR).
 - **Endings are explicit.** A channel closed in the cockpit sends `stopped`; the
   bridge closes, and the person's next message finds no binding and spawns a new
   agent. A dropped link, an expired session, a reconnect end nothing.
@@ -3769,8 +3785,9 @@ The per-file index with every war story and invariant citation. `CLAUDE.md` carr
 | `src/wa-link.ts` | The WhatsApp link's state as a pure reducer (`linkReduce`), the backoff (`reconnectDelayMs`), the panel's view (`linkView` — the QR and the full number for a person only, the raw device id never) and `maskPhone`. `LINK_TIMEOUT_MS` ends a QR nobody scans; `LIVENESS_MS` takes a silent socket out of `connected`. See "The WhatsApp link". |
 | `src/wa-transport.ts` | The seam (`WaTransport`, `WaTransportFactory`) and the session directory: `waSessionDir`, `ensureSessionDir` (0700 re-asserted, symlink refused), `rememberAccount` / `storedAccount` (its own `account.json`, never the library's files), `wipeSession` (never follows a symlink out). |
 | `src/wa-fake.ts` | The scripted fake transport: QR rotation, restart-required after `scan`, silent resume, `removeFromPhone`, `goSilent` (one socket) and `offline`/`online` (every socket), a logout that can fail. Unit tests, and `SHADOK_WA_FAKE=1` on a side instance. |
-| `src/whatsapp.ts` | `startWhatsApp` — the instance's handle: one transport at most, the backoff, the tick, the attempt watchdog, the boot breaker (`RESUME_MARK`), link / retry / cancel / unlink (every phase). Invariant 75. Step 2: `onMessage` / `onConnected` listeners, `account()` (the linked number, device dropped, also from a stored session), `sendText` / `setTyping` / `resolveLid` through the current transport only while connected, `whenConnected(ms)`. |
+| `src/whatsapp.ts` | `startWhatsApp` — the instance's handle: one transport at most, the backoff, the tick, the attempt watchdog, the boot breaker (`RESUME_MARK`), link / retry / cancel / unlink (every phase). Invariant 75. Step 2: `onMessage` / `onConnected` listeners, `account()` (the linked number, device dropped, also from a stored session), `sendText` / `setTyping` / `resolveLid` / `resolvePn` through the current transport only while connected, `whenConnected(ms)`. |
 | `src/wa-bridge.ts` | `startWaBridge` — the WhatsApp guests: one loopback socket per person proving `x-shadok-wa-bridge`, inbox-first delivery, PN→LID re-keying, `sendAllowed` before every send, formatted answers through a per-person queue, preempt, reattach and replay. See "The WhatsApp guests". |
+| `src/wa-allow.ts` | The WhatsApp door's allowlist, pure: `normalizeWaNumber` (international only, a national `0…` refused), `parseWaAllow` (all or nothing), `waAllowOf` (tolerant read of the stored file), `waAllowVerdict` (`open` / `listed` / `refused`, an unknown number refused), `refusalDue` (one refusal line per address per day). See "The WhatsApp guests". Tested. |
 | `src/wa-guests.ts` | Pure WhatsApp guest rules: `WaBinding`, `bareJid`, `waAccountKey`, `waGuestWorkDirName`, `inboundVerdict`, `senderKey`, `findWaChannel`, `waGuestSetup`, `waReattachList`, `sendAllowed`. Tested. |
 | `src/guest-admit.ts` | The open door's **admission ceiling** (invariant 83, design decision 3): `GUEST_LIMITS` (200 live, 30/hour), `guestLimitsOf` (what the door stored, else the defaults — a malformed number reads as unset, never as a shut door), `requestedLimits` (what a request asks for; naming none keeps what is stored, an empty one restores the defaults), `guestConversationKey` / `liveGuestKeys` (the live count, READ from the channel registry and keyed by the name that already files a guest's directory, so a returning person is never charged as a new one) and `guestAdmitVerdict` (returning → always in; else the cap, then the hourly rate). Its own module rather than `tg-guests.ts` because it names a conversation on either transport and `wa-guests.ts` already imports `tg-guests.ts`. Pure, tested (`test/guest-admit.test.ts`); the hourly window itself lives in memory in `server.ts` (`admissionsOf` / `chargeAdmission`). |
 | `src/isolation-unit.ts` | **The isolation UNIT — what shadok walls off.** `"<group>"` as it always was, or `"<group>/<conversation>"` in an EXTERNAL group (`groupUnit` / `conversationUnit` / `unitGroup` / `unitConversation`). `unitFor(g, conversation)` REFUSES an external group that names none — never the group's user, never the commons (invariant 88). `osUserForUnit` keeps `sk-<group id>` byte for byte and hashes a conversation to `sk-x<27 hex>` (a username is capped at 32, so neither a UUID nor a phone number fits beside the other). The `/` is illegal in a username and in a media directory name, so every name built from a conversation unit takes the hashed path and can never collide with a group's. Pure, tested. |
@@ -4058,7 +4075,7 @@ sign-in, and registering a device with an enrollment code);
 `/2fa/confirm/options` (POST, browser-only, a signed-in PERSON — see invariant
 42); `/vendor/simplewebauthn.js` (before the gate, the login page needs it);
 `/backend` (GET — the model backend in use, without its key, plus the onboarding presets; PUT — save one or `{clear:true}`, **admin + browser only**), `/backend/test` and `/backend/models` (POST, admin + browser only — one real request to a candidate backend, and the models it serves; src/backend.ts),
-`/models` (GET — the families, the versions discovered in the binary, and the machine-wide default; POST `/models/default` — pin it, **browser-only** like `PUT /profiles`, since it writes a key every agent on the machine reads), `/telegram` (GET/PUT — bot config from the GUI, **admin only** via `accountAdmin`: the bot/board is one instance-wide integration, so a `member` may neither read nor change it — the GUI also hides the ✈️ button for them), `/whatsapp` (GET — the link's state, **admin only**; the QR as SVG only for a cookie-authenticated person, never the raw payload), `/whatsapp/link` (POST link / DELETE cancel-or-unlink, **admin and browser-only**), `/whatsapp/guests` (PUT `{on, group, profile}` — the WhatsApp guest door through `guestPatchFlow`, **admin and browser-only**, 409 while the feature is unavailable; GET `/whatsapp` carries `guests` and the caller's `guestGroups`), `/whatsapp/fake/:action` (only with `SHADOK_WA_FAKE=1`; `deliver` and `mapLid` script an inbound message and a LID mapping, and GET `/whatsapp` then adds `fakeSent`), `/version`,
+`/models` (GET — the families, the versions discovered in the binary, and the machine-wide default; POST `/models/default` — pin it, **browser-only** like `PUT /profiles`, since it writes a key every agent on the machine reads), `/telegram` (GET/PUT — bot config from the GUI, **admin only** via `accountAdmin`: the bot/board is one instance-wide integration, so a `member` may neither read nor change it — the GUI also hides the ✈️ button for them), `/whatsapp` (GET — the link's state, **admin only**; the QR as SVG only for a cookie-authenticated person, never the raw payload), `/whatsapp/link` (POST link / DELETE cancel-or-unlink, **admin and browser-only**), `/whatsapp/guests` (PUT `{on, group, profile}` — the WhatsApp guest door through `guestPatchFlow`, **admin and browser-only**, 409 while the feature is unavailable; GET `/whatsapp` carries `guests` and the caller's `guestGroups`), `/whatsapp/allow` (PUT `{numbers, message}` — the door's allowlist and the line a number not on it gets, **admin and browser-only**, 400 naming the first number it cannot read; GET `/whatsapp` carries `allow` for a person's browser only), `/whatsapp/fake/:action` (only with `SHADOK_WA_FAKE=1`; `deliver` and `mapLid` script an inbound message and a LID mapping, and GET `/whatsapp` then adds `fakeSent`), `/version`,
 `/autoupdate`, `/permission-mode`, `/reload` (POST — an agent respawns ITSELF,
 scoped by `SHADOK_SESSION_KEY` like `/profiles/prompt`, used by the
 `shadok-reload` skill), `/ledger` (GET — the table for the read-only viewer;

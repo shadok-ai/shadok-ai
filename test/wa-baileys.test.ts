@@ -201,6 +201,23 @@ test("markRead sends ONE read receipt for that message, in the chat it arrived o
   await assert.rejects(t.markRead("33611111111@s.whatsapp.net", "M2"), /not connected/);
 });
 
+test("resolvePn asks the library's LID mapping, and answers null when it cannot", async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "wa-pn-")), "s");
+  ensureSessionDir(dir);
+  const { lib } = lateWritingLib();
+  const make = lib.default;
+  const lidMapping = {
+    getLIDForPN: async () => null,
+    getPNForLID: async (lid: string) => (lid === "100000000000001@lid" ? "33611111111:0@s.whatsapp.net" : null),
+  };
+  lib.default = ((cfg: never) => Object.assign(make(cfg), { signalRepository: { lidMapping } })) as never;
+  const t = makeBaileysTransport(lib as never, dir);
+  await t.start(() => {});
+  assert.equal(await t.resolvePn("100000000000001@lid"), "33611111111:0@s.whatsapp.net");
+  assert.equal(await t.resolvePn("100000000000002@lid"), null);
+  await t.stop();
+});
+
 import { pathToFileURL } from "node:url";
 import { loadBaileysFactory, qrLoaderFrom, qrSvg } from "../src/wa-baileys.js";
 import type { WaTransportEvent } from "../src/wa-transport.js";

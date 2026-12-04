@@ -263,6 +263,15 @@ test("fake: resolveLid answers from what it was told", async () => {
   assert.equal(await t.resolveLid("33611111111@s.whatsapp.net"), "100000000000001@lid");
 });
 
+test("fake: resolvePn is the same mapping read backwards", async () => {
+  const d = path.join(tmp(), "s");
+  ensureSessionDir(d);
+  const { fake, t } = await connected(d);
+  assert.equal(await t.resolvePn("100000000000001@lid"), null);
+  fake.script.mapLid("33611111111@s.whatsapp.net", "100000000000001@lid");
+  assert.equal(await t.resolvePn("100000000000001@lid"), "33611111111@s.whatsapp.net");
+});
+
 // ── media (step 3) ──────────────────────────────────────────────────────────
 
 test("fake: a medium arrives described, its bytes fetched by id; a file sent is recorded", async () => {

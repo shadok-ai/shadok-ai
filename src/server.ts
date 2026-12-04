@@ -478,7 +478,10 @@ import {
   setGuestSetupForCwd,
   waGuestSetupForCwd,
   setWaGuestSetupForCwd,
+  waAllowForCwd,
+  setWaAllowForCwd,
 } from "./config.js";
+import { parseWaAllow } from "./wa-allow.js";
 import {
   secretsFor,
   secretsForProfile,
@@ -9145,6 +9148,7 @@ function startWhatsAppHandle(): void {
       });
     },
     setup: () => waGuestSetupForCwd(loadConfig(), process.cwd()),
+    allow: () => waAllowForCwd(loadConfig(), process.cwd()),
     channels: { load: loadChannels, upsert: upsertChannel },
     inbox: openInbox(path.join(waFake ? `${stateDir}-fake` : stateDir, "inbox.json")),
     sessionAlive: (id) => tmuxHasSession("sk-" + id),
@@ -9189,6 +9193,9 @@ app.get("/whatsapp", async (req, res) => {
   // The guest door (step 2), and the restricted groups THIS admin may put
   // strangers in — per caller, exactly like Telegram's picker.
   out.guests = waGuestSetupForCwd(loadConfig(), process.cwd());
+  // The allowlist and its refusal line: people's phone numbers, so drawn for a
+  // PERSON's browser only, like the QR — never to an agent's key.
+  if (forPerson) out.allow = waAllowForCwd(loadConfig(), process.cwd());
   out.guestGroups = guestGroupChoices(loadGroups(), viewerFor(currentAccount(req))).map((g) => ({ id: g.id, name: g.name }));
   // Before the first Link: the panel says that Link downloads the library.
   out.library = waLib()?.status();
@@ -9282,6 +9289,18 @@ app.put("/whatsapp/guests", (req, res) => {
   // is now Telegram's to take back when IT closes.
   if (flow.handOver) setGuestSetupForCwd(loadConfig(), cwd, { ...guestSetupForCwd(loadConfig(), cwd), joined: true });
   res.json({ guests: waGuestSetupForCwd(loadConfig(), cwd) });
+});
+
+// The door's allowlist (src/wa-allow.ts): the numbers that may talk to the
+// guest agents, and the line a number not on it gets. Its own route, apart
+// from the door: it is not a `GuestSetup` field, and it can be prepared while
+// the door is shut. Read live by the bridge on every message.
+app.put("/whatsapp/allow", (req, res) => {
+  if (!accountAdmin(req, res, true, "view or change the WhatsApp link")) return;
+  const parsed = parseWaAllow(req.body);
+  if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+  setWaAllowForCwd(loadConfig(), process.cwd(), parsed.allow);
+  res.json({ allow: waAllowForCwd(loadConfig(), process.cwd()) });
 });
 
 // ── Web widgets: the record (design 2026-11-30, decisions 1 and 10) ────────

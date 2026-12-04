@@ -11,6 +11,7 @@ import {
   normalizeTgMode,
 } from "./tg-guests.js";
 import { waGuestSetup } from "./wa-guests.js";
+import { type WaAllow, waAllowOf } from "./wa-allow.js";
 
 /**
  * Global CLI config at ~/.shadok-ai/config.json (mode 600). The Telegram bot
@@ -57,6 +58,14 @@ export interface Config {
     string,
     { mode?: string; group?: string | null; profile?: string | null; joined?: boolean; limits?: { live?: number; perHour?: number } }
   >;
+  /**
+   * Per launch-directory WhatsApp ALLOWLIST (`src/wa-allow.ts`): the numbers
+   * that may talk to the guest agents (digits, country code first) and the line
+   * a number not on it is answered with. Absent or empty = no list. Its own key,
+   * beside `whatsappGuests` rather than inside it: the door's setup goes through
+   * Telegram's shared `GuestSetup`, which has no use for phone numbers.
+   */
+  whatsappAllow?: Record<string, { numbers?: string[]; message?: string }>;
   /** Optional GUI password (also settable via SHADOK_GUI_PASSWORD). */
   guiPassword?: string;
   /**
@@ -465,6 +474,24 @@ export function applyWaGuestSetup(cfg: Config, cwd: string, s: GuestSetup): Conf
 
 export function setWaGuestSetupForCwd(cfg: Config, cwd: string, s: GuestSetup): void {
   saveConfig(applyWaGuestSetup(cfg, cwd, s));
+}
+
+/** This directory's WhatsApp allowlist — no list whenever absent or malformed. */
+export function waAllowForCwd(cfg: Config, cwd: string): WaAllow {
+  return waAllowOf(cfg.whatsappAllow?.[cwd]);
+}
+
+/** Set this directory's WhatsApp allowlist, and persist. An empty one is
+ *  removed rather than stored: "no list" has one spelling on disk. */
+export function setWaAllowForCwd(cfg: Config, cwd: string, a: WaAllow): void {
+  const w = waAllowOf(a);
+  if (!w.numbers.length && !w.message) {
+    if (cfg.whatsappAllow) delete cfg.whatsappAllow[cwd];
+  } else {
+    cfg.whatsappAllow ??= {};
+    cfg.whatsappAllow[cwd] = { numbers: w.numbers, ...(w.message ? { message: w.message } : {}) };
+  }
+  saveConfig(cfg);
 }
 
 /** Set this directory's Telegram mode and open-DM setup, and persist. */
