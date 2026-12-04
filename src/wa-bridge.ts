@@ -10,6 +10,7 @@ import { expectedLanguage } from "./speech-lang.js";
 import { lookAtVideo as realLookAtVideo, MAX_FRAMES, type VideoLook } from "./video.js";
 import { contentTypeFor, telegramPhotoable } from "./download.js";
 import type { Inbox, InboxEntry } from "./wa-inbox.js";
+import { refusalDue, WA_ALLOW_NONE, WA_REFUSAL_EVERY_MS, waAllowVerdict, type WaAllow } from "./wa-allow.js";
 import type { WhatsAppHandle } from "./whatsapp.js";
 
 /**
@@ -47,13 +48,16 @@ export interface WsLike {
 export interface WaBridgeDeps {
   handle: Pick<
     WhatsAppHandle,
-    "onMessage" | "onConnected" | "account" | "sendText" | "setTyping" | "markRead" | "resolveLid" | "whenConnected" | "downloadMedia" | "sendFile"
+    "onMessage" | "onConnected" | "account" | "sendText" | "setTyping" | "markRead" | "resolveLid" | "resolvePn" | "whenConnected" | "downloadMedia" | "sendFile"
   >;
   /** A loopback socket to our own /ws, proving the WhatsApp bridge secret. */
   connect: () => WsLike;
   /** The WhatsApp guest door, read LIVE on every message: the panel's save
    *  needs no restart, and a door shut a second ago is shut. */
   setup: () => GuestSetup;
+  /** The door's allowlist (`src/wa-allow.ts`), read LIVE like `setup`.
+   *  Absent = no list: everyone the open door admits. */
+  allow?: () => WaAllow;
   channels: {
     load(): { sessionId: string; whatsapp?: WaBinding | null; profile?: string | null; name?: string }[];
     upsert(patch: { sessionId: string; whatsapp?: WaBinding; name?: string }): void;
@@ -177,6 +181,9 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
   /** Who wrote, when — fed ONLY by inbound messages (`replyAllowed`). */
   const recentWriters = new Map<string, number>();
   const unreadableNoticed = new Map<string, number>();
+  /** When each refused address was last answered with the allowlist line. */
+  const refusalNoticed = new Map<string, number>();
+  const allowOf = () => d.allow?.() ?? WA_ALLOW_NONE;
   const transcribe = d.transcribe ?? whisperTranscribe;
   const lookAtVideo = d.lookAtVideo ?? realLookAtVideo;
   const mediaLimit = d.mediaLimit ?? WA_MEDIA_LIMIT;
@@ -855,7 +862,52 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
       ack(e);
       return;
     }
+    // A number taken off the allowlist after its message was received — or one
+    // received before the list existed and never matched to a number — is
+    // dropped like a shut door's: silently, without the refusal line (that is
+    // said at receipt, once, by `onMessage`).
+    if (waAllowVerdict(allowOf(), e.phone) === "refused") {
+      log("whatsapp: a pending message from a number not on the allowlist was dropped");
+      ack(e);
+      return;
+    }
     promptEntry(bridgeFor(account, e), e);
+  };
+
+  /**
+   * The sender's phone number (digits), or null when it cannot be established.
+   * WhatsApp may address a person by an opaque LID only; the library's own
+   * LID→number mapping is asked, then a binding that kept the number beside
+   * the LID. Asked only while an allowlist is set: without one, the number
+   * decides nothing and a LID-only sender costs no extra call.
+   */
+  const phoneOf = async (m: WaInbound, account: string): Promise<string | null> => {
+    const addrs = [bareJid(m.chat), bareJid(m.chatAlt)].filter((a): a is string => !!a);
+    const pn = addrs.find((a) => a.endsWith("@s.whatsapp.net"));
+    if (pn) return digits(pn);
+    const lid = addrs.find((a) => a.endsWith("@lid"));
+    if (!lid) return null;
+    const resolved = bareJid(await d.handle.resolvePn(lid).catch(() => null));
+    if (resolved?.endsWith("@s.whatsapp.net")) return digits(resolved);
+    return findWaChannel(d.channels.load(), account, { lid, pn: null })?.whatsapp?.phone ?? null;
+  };
+
+  /**
+   * A number not on the allowlist wrote: nothing is stored, downloaded or
+   * started, and the message is not marked read. The operator's free-text line
+   * answers it — at most once per address per `WA_REFUSAL_EVERY_MS`, so a
+   * stranger cannot make the linked number send in bursts, and two
+   * auto-responders cannot answer each other for ever. No line set = silence.
+   */
+  const refuseSender = (m: WaInbound, allow: WaAllow, now: number) => {
+    log("whatsapp: a number not on the allowlist wrote — nothing started");
+    const to = bareJid(m.chat);
+    if (!to || !allow.message) return;
+    for (const [j, at] of refusalNoticed) if (now - at > WA_REFUSAL_EVERY_MS) refusalNoticed.delete(j);
+    if (!refusalDue(refusalNoticed.get(to), now)) return;
+    refusalNoticed.set(to, now);
+    // They wrote this very moment (`replyAllowed`): still never writing first.
+    void d.handle.sendText(to, allow.message).catch(() => log("whatsapp: the allowlist reply could not be sent"));
   };
 
   const onMessage = async (m: WaInbound) => {
@@ -870,6 +922,15 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
     const now = Date.now();
     for (const j of [bareJid(m.chat), bareJid(m.chatAlt)]) if (j) recentWriters.set(j, now);
     for (const [j, at] of recentWriters) if (now - at > 60 * 60_000) recentWriters.delete(j);
+    // The allowlist, BEFORE anything else is done for the message — no resend
+    // notice, no download, nothing in the inbox. Read live: a number added a
+    // second ago is let in.
+    const allow = allowOf();
+    let phone: string | null = null;
+    if (allow.numbers.length) {
+      phone = await phoneOf(m, account);
+      if (waAllowVerdict(allow, phone) === "refused") return refuseSender(m, allow, now);
+    }
     // A stub copy of a message already received says nothing: the person was
     // heard, and asking for a resend would only send it twice.
     if (v.kind === "unreadable" && d.inbox.seen(m.id)) return;
@@ -895,7 +956,7 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
       id: m.id,
       sender,
       chat: m.chat,
-      ...(v.pn ? { phone: digits(v.pn) } : {}),
+      ...(v.pn ? { phone: digits(v.pn) } : phone ? { phone } : {}),
       ...(cleanName(m.pushName) ? { name: cleanName(m.pushName) } : {}),
       text: v.kind === "text" ? v.text : v.caption ?? "",
       at: m.at,

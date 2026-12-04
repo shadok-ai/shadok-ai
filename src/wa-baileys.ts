@@ -180,7 +180,7 @@ interface LibSocket {
   sendMessage(jid: string, content: Record<string, unknown>): Promise<unknown>;
   sendPresenceUpdate(type: string, jid?: string): Promise<void>;
   readMessages(keys: { remoteJid: string; id: string; fromMe: boolean }[]): Promise<void>;
-  signalRepository?: { lidMapping?: { getLIDForPN(pn: string): Promise<string | null> } };
+  signalRepository?: { lidMapping?: { getLIDForPN(pn: string): Promise<string | null>; getPNForLID?(lid: string): Promise<string | null> } };
   updateMediaMessage?: (m: unknown) => Promise<unknown>;
   end(err: Error | undefined): void;
 }
@@ -411,6 +411,10 @@ export function makeBaileysTransport(lib: Lib, sessionDir: string, log: (line: s
     async resolveLid(pn) {
       const lid = await sock?.signalRepository?.lidMapping?.getLIDForPN(pn).catch(() => null);
       return typeof lid === "string" && lid ? lid : null;
+    },
+    async resolvePn(lid) {
+      const pn = await sock?.signalRepository?.lidMapping?.getPNForLID?.(lid).catch(() => null);
+      return typeof pn === "string" && pn ? pn : null;
     },
     async stop() {
       live = false;

@@ -147,6 +147,10 @@ export function makeFakeTransport(): {
       async resolveLid(pn) {
         return lids.get(pn) ?? null;
       },
+      async resolvePn(lid) {
+        for (const [pn, l] of lids) if (l === lid) return pn;
+        return null;
+      },
       async downloadMedia(id) {
         const b = mediaBytes.get(id);
         if (!b) throw new Error("fake: no media for this message");

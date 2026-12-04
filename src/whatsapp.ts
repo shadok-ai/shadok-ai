@@ -32,7 +32,7 @@ import { waAccountKey, type WaInbound } from "./wa-guests.js";
  *
  * Step 2 carries messages: inbound ones go to the listeners (`onMessage` —
  * the bridge, `wa-bridge.ts`, is the one consumer), and `sendText` /
- * `setTyping` / `markRead` / `resolveLid` go through the CURRENT transport, only while it
+ * `setTyping` / `markRead` / `resolveLid` / `resolvePn` go through the CURRENT transport, only while it
  * is connected — a send never reaches a socket that is being replaced.
  */
 
@@ -64,6 +64,7 @@ export interface WhatsAppHandle {
   setTyping(to: string, on: boolean): Promise<void>;
   markRead(chat: string, id: string): Promise<void>;
   resolveLid(pn: string): Promise<string | null>;
+  resolvePn(lid: string): Promise<string | null>;
   downloadMedia(id: string): Promise<Uint8Array>;
   sendFile(to: string, file: WaOutFile): Promise<void>;
   /** Resolves true once connected (at once if already), false after `ms`. */
@@ -541,6 +542,9 @@ export function startWhatsApp(o: {
     },
     async resolveLid(pn) {
       return live().resolveLid(pn);
+    },
+    async resolvePn(lid) {
+      return live().resolvePn(lid);
     },
     async downloadMedia(id) {
       return live().downloadMedia(id);

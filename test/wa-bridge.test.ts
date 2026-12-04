@@ -9,6 +9,7 @@ import { makeFakeTransport } from "../src/wa-fake.js";
 import { openInbox } from "../src/wa-inbox.js";
 import { upsertInto, type Channel } from "../src/channels.js";
 import { guestNotice, type GuestSetup } from "../src/tg-guests.js";
+import type { WaAllow } from "../src/wa-allow.js";
 
 // The bridge end to end, with NO network and NO phone: the scripted fake
 // transport stands for WhatsApp, and a fake server socket stands for our own
@@ -93,12 +94,13 @@ class FakeServer {
   }
 }
 
-async function world(o: { setup?: GuestSetup; dir?: string; server?: FakeServer; fake?: ReturnType<typeof makeFakeTransport>; alive?: (id: string) => boolean; multiTenant?: boolean } = {}) {
+async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; server?: FakeServer; fake?: ReturnType<typeof makeFakeTransport>; alive?: (id: string) => boolean; multiTenant?: boolean } = {}) {
   const root = o.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "wa-bridge-"));
   const fake = o.fake ?? makeFakeTransport();
   const server = o.server ?? new FakeServer();
   const lines: string[] = [];
   let setup = o.setup ?? OPEN;
+  let allow = o.allow;
   const handle = startWhatsApp({ sessionDir: path.join(root, "session"), refusal: null, loadFactory: async () => fake.factory, log: () => {} });
   const inbox = openInbox(path.join(root, "state", "inbox.json"), { log: () => {} });
   const mediaDir = path.join(root, "group-media");
@@ -108,6 +110,7 @@ async function world(o: { setup?: GuestSetup; dir?: string; server?: FakeServer;
     handle,
     connect: server.connect,
     setup: () => setup,
+    allow: () => allow ?? { numbers: [], message: "" },
     channels: { load: () => server.channels, upsert: (p) => void (server.channels = upsertInto(server.channels, p)) },
     inbox,
     sessionAlive: o.alive ?? (() => false),
@@ -143,6 +146,7 @@ async function world(o: { setup?: GuestSetup; dir?: string; server?: FakeServer;
     mediaDir,
     agentFiles,
     setSetup: (s: GuestSetup) => void (setup = s),
+    setAllow: (a: WaAllow) => void (allow = a),
     async link() {
       handle.link();
       await tick();
@@ -1021,5 +1025,97 @@ test("a staging file no pending entry claims is purged at start", async () => {
   const w = await world({ dir: root });
   await tick();
   assert.deepEqual(fs.readdirSync(path.join(root, "state", "media")), []);
+  await w.stop();
+});
+
+// ── the allowlist (src/wa-allow.ts) ─────────────────────────────────────────
+
+const ONLY_GRACE: WaAllow = { numbers: ["33611111111"], message: "Registered contacts only, sorry." };
+
+test("allowlist: a listed number gets its agent as before", async () => {
+  const w = await world({ allow: ONLY_GRACE });
+  await w.link();
+  say(w, "hello", { id: "A1" });
+  await tick();
+  assert.equal(w.server.sockets.length, 1);
+  assert.deepEqual(w.server.last().prompts().map((p) => p.text), ["hello"]);
+  assert.deepEqual(w.fake.sent, []);
+  await w.stop();
+});
+
+test("allowlist: another number starts nothing, stores nothing, and gets the line once", async () => {
+  const w = await world({ allow: ONLY_GRACE });
+  await w.link();
+  const other = { chat: "100000000000002@lid", chatAlt: "33622222222@s.whatsapp.net" };
+  say(w, "let me in", { id: "B1", ...other });
+  await tick();
+  say(w, "please", { id: "B2", ...other });
+  await tick();
+  assert.equal(w.server.sockets.length, 0);
+  assert.deepEqual(w.inbox.pending(), []);
+  assert.deepEqual(w.fake.reads, [], "a refused message is never shown as read");
+  assert.deepEqual(w.fake.sent, [{ to: "100000000000002@lid", text: "Registered contacts only, sorry." }], "once, not per message");
+  await w.stop();
+});
+
+test("allowlist: no message set means silence", async () => {
+  const w = await world({ allow: { numbers: ["33611111111"], message: "" } });
+  await w.link();
+  say(w, "hi", { chat: "100000000000002@lid", chatAlt: "33622222222@s.whatsapp.net" });
+  await tick();
+  assert.equal(w.server.sockets.length, 0);
+  assert.deepEqual(w.fake.sent, []);
+  await w.stop();
+});
+
+test("allowlist: a LID-only sender is judged on the number the library maps it to — and refused when none", async () => {
+  const w = await world({ allow: ONLY_GRACE });
+  await w.link();
+  w.fake.script.deliver({ chat: "100000000000003@lid", text: "who am I", pushName: "X" });
+  await tick();
+  assert.equal(w.server.sockets.length, 0, "an unknown number fails closed");
+  w.fake.script.mapLid(PN, LID);
+  w.fake.script.deliver({ chat: LID, text: "it's Grace", pushName: "Grace" });
+  await tick();
+  assert.equal(w.server.sockets.length, 1);
+  assert.equal(w.server.last().start.guestPhone, "33611111111");
+  await w.stop();
+});
+
+test("allowlist: read live — a number added is let in, a number removed is refused, even with an agent", async () => {
+  const w = await world({ allow: { numbers: ["33699999999"], message: "" } });
+  await w.link();
+  say(w, "first", { id: "C1" });
+  await tick();
+  assert.equal(w.server.sockets.length, 0);
+  w.setAllow(ONLY_GRACE);
+  say(w, "second", { id: "C2" });
+  await tick();
+  assert.equal(w.server.sockets.length, 1);
+  w.setAllow({ numbers: ["33699999999"], message: "" });
+  say(w, "third", { id: "C3" });
+  await tick();
+  assert.deepEqual(w.server.last().prompts().map((p) => p.text), ["second"]);
+  await w.stop();
+});
+
+test("allowlist: an unreadable message from a number not listed gets no resend notice", async () => {
+  const w = await world({ allow: { numbers: ["33699999999"], message: "" } });
+  await w.link();
+  w.fake.script.deliver({ chat: LID, chatAlt: PN, unreadable: true });
+  await tick();
+  assert.deepEqual(w.fake.sent, []);
+  await w.stop();
+});
+
+test("allowlist: a message already in the inbox from a number not listed is dropped at delivery", async () => {
+  const w = await world({ allow: ONLY_GRACE });
+  await w.link();
+  w.inbox.add({ id: "P1", sender: "100000000000002@lid", phone: "33622222222", text: "queued before the list", at: Date.now() });
+  w.bridge.reconcile();
+  await tick();
+  assert.equal(w.server.sockets.length, 0);
+  assert.deepEqual(w.inbox.pending(), []);
+  assert.deepEqual(w.fake.sent, [], "the refusal line is said at receipt only");
   await w.stop();
 });

@@ -4436,6 +4436,15 @@
           <button id="waGuestsSave" type="button">Save</button>
         </div>
         <p class="check-hint" id="waGuestsNote"></p>
+        <!-- The allowlist (src/wa-allow.ts); public/wa-panel.js (waAllowModel) decides. -->
+        <div id="waAllow" hidden>
+          <span class="label">Allowed numbers <span class="check-hint">— one per line, with the country code (+33…); empty = everyone</span></span>
+          <textarea id="waAllowNumbers" rows="3" spellcheck="false" placeholder="+33612345678"></textarea>
+          <span class="label">Message to any other number <span class="check-hint">— optional; empty = no answer</span></span>
+          <textarea id="waAllowMessage" rows="2" placeholder="Hello! This number only answers registered contacts."></textarea>
+          <div style="display:flex;justify-content:flex-end"><button id="waAllowSave" type="button">Save list</button></div>
+          <p class="check-hint" id="waAllowNote"></p>
+        </div>
       </div>
       <div class="wa-actions">
         <button id="waLink" data-wa-action="link" hidden>Link a number</button>
@@ -4953,9 +4962,10 @@
   import { pickChannelSource, dirKey, serverSwapped } from "/channel-store.js?v=__ASSET_V__";
   import { MODEL_CHOICES, composeModel } from "/model-choice.js?v=__ASSET_V__";
   import { EFFORT_CHOICES, effortLabel } from "/effort-choice.js?v=__ASSET_V__";
-  import { waPanelModel, waGuestsModel } from "/wa-panel.js?v=__ASSET_V__";
+  import { waPanelModel, waGuestsModel, waAllowModel } from "/wa-panel.js?v=__ASSET_V__";
   window.waPanelModel = waPanelModel;
   window.waGuestsModel = waGuestsModel;
+  window.waAllowModel = waAllowModel;
   import { bangCommands, blockCommand } from "/bang.js?v=__ASSET_V__";
   window.bangCommands = bangCommands;
   window.blockCommand = blockCommand;
@@ -5230,6 +5240,7 @@
     // Before the module lands: unavailable, never a Link button over an unknown state.
     waPanelModel: () => ({ tone: "err", status: "Loading…", blocks: [], actions: [], text: {} }),
     waGuestsModel: () => ({ show: false, on: false, group: "", profile: "", canOpen: false, note: "" }),
+    waAllowModel: () => ({ show: false, numbers: "", message: "", note: "" }),
     // Before the module lands, assume no update state — never a false badge.
     claudeUpdateState: () => null,
     profileBlurb: () => "",
@@ -19257,10 +19268,40 @@
   // it — otherwise a poll would undo a choice before Save.
   let waGuestsShown = null;
   let waGuestsDirty = false;
+  // The allowlist form follows the same rule as the door's: repainted from the
+  // server only when its value changed and nobody is typing in it.
+  let waAllowShown = null;
+  let waAllowDirty = false;
+  function renderWaAllow(view) {
+    const a = window.waAllowModel(view);
+    $("waAllow").hidden = !a.show;
+    if (!a.show || waAllowDirty) return;
+    const key = JSON.stringify(view.allow);
+    if (key === waAllowShown) return;
+    waAllowShown = key;
+    $("waAllowNumbers").value = a.numbers;
+    $("waAllowMessage").value = a.message;
+    $("waAllowNote").textContent = a.note;
+  }
+  for (const id of ["waAllowNumbers", "waAllowMessage"]) $(id).addEventListener("input", () => { waAllowDirty = true; });
+  $("waAllowSave").addEventListener("click", async () => {
+    const r = await fetch("/whatsapp/allow", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ numbers: $("waAllowNumbers").value, message: $("waAllowMessage").value }),
+    });
+    const body = await r.json().catch(() => ({}));
+    // A refused list keeps what was typed, so the bad line can be fixed.
+    if (!r.ok) return alert(body.error || "update failed");
+    waAllowDirty = false;
+    waAllowShown = null;
+    refreshWhatsApp();
+  });
   function renderWaGuests(view) {
     const g = window.waGuestsModel(view);
     $("waGuests").hidden = !g.show;
     if (!g.show) return;
+    renderWaAllow(view);
     const key = JSON.stringify([view.guests, view.guestGroups]);
     if (waGuestsDirty) return;
     if (key === waGuestsShown) return;
@@ -19325,6 +19366,8 @@
     $("whatsappOverlay").hidden = false;
     waGuestsDirty = false;
     waGuestsShown = null;
+    waAllowDirty = false;
+    waAllowShown = null;
     // The profile picker needs the list; Telegram's panel fetches it the same way.
     if (!profileCache.length)
       fetch("/profiles").then((r) => r.json()).then((p) => {
