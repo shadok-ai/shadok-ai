@@ -2710,7 +2710,17 @@
   .stats-table { width: 100%; border-collapse: collapse; font-size: 13px; }
   .stats-table th, .stats-table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); }
   .stats-table th { font-weight: 600; opacity: .6; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-  .stats-table td.num, .stats-table th:nth-child(2), .stats-table th:nth-child(3) { text-align: right; font-variant-numeric: tabular-nums; }
+  .stats-table td.num, .stats-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+  /* The split under each figure: what made it up (input/output, cache read/write). */
+  .stats-table .split { display: block; font-size: 11px; opacity: .6; white-space: nowrap; }
+  .stats-table td.total { font-weight: 600; }
+  /* A phone cannot fit five columns of figures: the total goes (it is the sum
+     of the two columns beside it) and the splits may wrap. */
+  @media (max-width: 600px) {
+    .stats-table th, .stats-table td { padding: 6px 4px; }
+    .stats-table th:nth-child(4), .stats-table td:nth-child(4) { display: none; }
+    .stats-table .split { white-space: normal; }
+  }
   .ic-panel textarea {
     width: 100%; box-sizing: border-box; resize: vertical; min-height: 140px;
     background: var(--bg-inset); color: var(--text); border: 1px solid var(--line);
@@ -4026,7 +4036,7 @@
     <div class="modal-body">
       <div id="statsUptime" class="stats-uptime"></div>
       <table id="statsTable" class="stats-table">
-        <thead><tr><th>Window</th><th>Tokens</th><th>Cost*</th></tr></thead>
+        <thead><tr><th>Window</th><th title="Tokens the model read or wrote without the prompt cache: input + output">Not cached</th><th title="Tokens served from or written to the prompt cache: cache read + cache write">Cached</th><th>Total</th><th>Cost*</th></tr></thead>
         <tbody id="statsRows"></tbody>
       </table>
       <p class="sec-note" id="statsNote">* Notional — shadok runs on the Claude subscription, not the API, so nothing is billed per token. The cost is what these tokens would cost at Anthropic API list prices: a way to compare agents, not an invoice. Scope: the current session.</p>
@@ -17072,20 +17082,30 @@
       ["Last 30d", windows.d30],
     ];
     const frag = document.createDocumentFragment();
+    // A figure with its make-up underneath: cached vs not cached is the split
+    // that explains a total (a long session is mostly cache reads, billed at a
+    // tenth of the input rate), and a tooltip is invisible on a phone.
+    const cell = (value, split, cls) => {
+      const td = document.createElement("td"); td.className = "num" + (cls ? " " + cls : "");
+      td.append(document.createTextNode(value));
+      if (split) { const sp = document.createElement("span"); sp.className = "split"; sp.textContent = split; td.append(sp); }
+      return td;
+    };
     for (const [label, w] of rows) {
       const tr = document.createElement("tr");
       const td1 = document.createElement("td"); td1.textContent = label;
-      const td2 = document.createElement("td"); td2.className = "num"; td2.textContent = fmtTokensWide(w.tokens);
-      td2.title = "input " + fmtTokensWide(w.input) + " · output " + fmtTokensWide(w.output)
-        + " · cache-write " + fmtTokensWide(w.cacheCreation) + " · cache-read " + fmtTokensWide(w.cacheRead);
-      const td3 = document.createElement("td"); td3.className = "num"; td3.textContent = fmtCost(w.costUSD, w.costPartial);
-      tr.append(td1, td2, td3);
+      const fresh = cell(fmtTokensWide(w.input + w.output), "in " + fmtTokensWide(w.input) + " · out " + fmtTokensWide(w.output));
+      const cached = cell(fmtTokensWide(w.cacheRead + w.cacheCreation), "read " + fmtTokensWide(w.cacheRead) + " · write " + fmtTokensWide(w.cacheCreation));
+      const pct = w.tokens > 0 ? Math.floor(((w.cacheRead + w.cacheCreation) / w.tokens) * 100) + "% cached" : "";
+      const total = cell(fmtTokensWide(w.tokens), pct, "total");
+      const cost = cell(fmtCost(w.costUSD, w.costPartial), "");
+      tr.append(td1, fresh, cached, total, cost);
       frag.appendChild(tr);
     }
     $("statsRows").replaceChildren(frag);
   }
   const STATS_NOTE_AGENT = "* Notional — shadok runs on the Claude subscription, not the API, so nothing is billed per token. The cost is what these tokens would cost at Anthropic API list prices: a way to compare agents, not an invoice. Scope: the current session.";
-  const STATS_NOTE_INSTANCE = "* Notional — not a bill (shadok runs on the subscription). API list-price equivalent, to gauge the fleet. Summed over the agents you can see, each over its current session.";
+  const STATS_NOTE_INSTANCE = "* Notional — not a bill (shadok runs on the subscription). API list-price equivalent, to gauge the fleet. Every agent you can see counts, closed ones and earlier sessions included, from the day this instance started keeping its usage record (history is recovered from transcripts still on disk, i.e. about the last 30 days).";
   function openStatsPanel(tab) {
     if (!tab.sessionId) return;
     $("statsChanName").textContent = tab.name || "this agent";
@@ -17136,7 +17156,13 @@
       $("statsUptime").textContent = "Stats unavailable (" + (e && e.message || "error") + ").";
       return;
     }
-    $("statsUptime").textContent = "Across " + (data.agents ?? 0) + " agent" + (data.agents === 1 ? "" : "s") + " you can see";
+    const n = data.agents ?? 0;
+    if (data.backfilling) {
+      $("statsUptime").textContent = "Recovering history from transcripts… for now: the " + n + " open agent" + (n === 1 ? "" : "s") + " you can see, current sessions only.";
+    } else {
+      const since = data.since ? " · counted since " + new Date(data.since).toLocaleDateString() : "";
+      $("statsUptime").textContent = n + " agent session" + (n === 1 ? "" : "s") + " active in the last 30 days, closed agents included" + since;
+    }
     fillStatsRows(data.windows);
   }
   $("statsClose").addEventListener("click", () => { $("statsOverlay").hidden = true; });

@@ -278,8 +278,9 @@ Enter to skip; you can add it later from the web UI).
   `SHADOK_PUBLIC_URL=https://…` sets it explicitly. `SHADOK_AGENT_WEBHOOKS=0`
   goes back to webhooks only a person can create.
 - **Per-agent stats** — the agent's ⋯ menu has a **📊 Stats** view: token usage
-  over the last hour / 24 h / 7 days / 30 days, split in a tooltip into input,
-  output, cache-write and cache-read, with a **notional cost** beside each window.
+  over the last hour / 24 h / 7 days / 30 days, in two columns — **not cached**
+  (input + output) and **cached** (cache read + cache write), each with its own
+  split underneath — then the total with its cached share, and a **notional cost**.
   That cost is *notional* — shadok runs on your Claude **subscription**, not the
   API, so nothing is billed per token; the figure is what those tokens would cost
   at Anthropic API list prices, a way to compare agents rather than an invoice. It
@@ -300,11 +301,18 @@ Enter to skip; you can add it later from the web UI).
   notional), and they include the agent's **subagents** — the Task-tool children
   write their own transcripts, so a delegating agent's true total is mostly there;
   it is attributed back to the parent. Scope is each agent's current session (not
-  earlier resume files). The header **⋯** menu has the **instance-wide total** —
-  the same windows summed over every agent you can see (a member → their groups,
-  admin → all). Live agents are summed from memory; a dormant agent's transcript
-  (and its subagents') is read once and cached by modification time, so neither
-  opening a panel nor the fleet total stalls the cockpit.
+  earlier resume files). The header **⋯** menu has the **instance-wide total**,
+  which is the instance's real consumption, not just its open agents': the
+  server keeps a compact **usage record** (`~/.shadok-ai/usage/<instance>.json`,
+  usage folded into 5-minute buckets that coarsen to hours then days with age —
+  a few hundred kB a year) that survives a closed agent, a new session and
+  Claude Code deleting old transcripts (after 30 days by default). On its first
+  run it recovers whatever transcripts of the instance are still on disk, so
+  history starts about 30 days back; the panel says from when it counts. Every
+  agent you can see counts — a closed one by the group it was last in, and one
+  the record never saw as an agent only for a viewer who can see every group.
+  It reads only the instance's own project dirs (launch dir, agents' dirs,
+  worktrees), never a `claude` run by hand elsewhere on the machine.
 - **Agents that report back** — an agent that launches other agents is told when
   each one finishes, blocks on a question, or dies. It hears about **its own**
   children and nothing else, so a busy channel never wakes it. What arrives is

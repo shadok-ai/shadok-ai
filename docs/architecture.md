@@ -3466,12 +3466,28 @@ sample by `at`, subagents excluded), which is the only place the real model is
 observable (the `--model` SETTING is empty for the default). The Stats view
 shows it as `set → actual (last message)`, so an agent on "Claude Code's own
 default" still reveals which model it resolved to. `GET /instance/stats` (header ⋯ menu) is the
-fleet total: the same windows summed over `visibleChannels` for the caller
-(member → their groups, admin → all). A live agent is summed from its in-memory
-`usageSamples`; a dormant one is read with `scanUsageSamplesAsync` (off the event
-loop, one agent at a time) and cached by `(mtime,size)` in `statsScanCache`, so a
-repeat open only `stat()`s unchanged transcripts — a big fleet never blocks the
-single-threaded server. A WS `start`/resume goes through
+fleet total, served from the **usage ledger** (`src/usage-ledger.ts`). Summing the
+open agents' current transcripts — what it did first — only ever under-reported:
+a closed agent, an earlier session and a transcript Claude Code had cleaned up
+(`cleanupPeriodDays`, 30 by default) all fell out, and re-reading every
+transcript on each open does not scale (about a gigabyte a month, nearly all of
+it conversation text). The ledger folds each message's usage into buckets keyed
+`(start, session, model)` — 5 min under 2 days, 1 h under 90, then 1 day — and
+keeps a byte offset per transcript so each line is parsed once; a message spread
+over several lines (one per content block, each carrying the usage) replaces its
+earlier contribution via a short `recent` list per file. `sweepUsageLedger` runs
+30 s after boot (the backfill: everything still on disk), then every 5 minutes
+and before each stats request; it is single-flight. Which transcripts are the
+instance's is decided by project dir: the launch dir, every channel's cwd, and
+anything under `<home>/.shadok-ai/{worktrees,self}`, for every home an agent
+writes to — plus each open channel's own file, for a transcript that drifted
+dirs. Scope per viewer is `sessionScope`: an open agent via `visibleChannels`; a
+closed one via the group it was last seen in (recorded on each sweep), through
+the same function; a session never seen as a channel only for a viewer who sees
+every group. Until the first backfill completes, the endpoint falls back to the
+old open-agents sum and says so (`backfilling: true`). Known limit: two instances
+sharing one home also share `~/.shadok-ai/worktrees`, so their worktree
+transcripts are counted by both. A WS `start`/resume goes through
 `canResumeAs` — **including for an already-live session**; attaching before
 authorising was a real leak (invariant 49). Each turn passes `mayDriveSession`,
 which does not exempt the bootstrap admin: admin reach is administrative

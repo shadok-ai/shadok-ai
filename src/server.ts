@@ -304,6 +304,7 @@ import {
 import { runPrivileged, TREE_OP_TIMEOUT_MS } from "./privileged.js";
 import { HOME_SKILLS_BASE, missingHomeSkillLinks, rewriteSkillsBase } from "./skill-paths.js";
 import { instanceKey } from "./paths.js";
+import { UsageLedgerStore, ledgerWindows, activeSessions, listTranscripts, encodeProjectDir, sessionScope, type SessionMeta, type Transcript } from "./usage-ledger.js";
 import { addressAdmitted, addressKey, cleanContext, contextBlock, retentionDue, signTicket, webGuestWorkDirName } from "./web-guests.js";
 import { type SocketLike, type WidgetBridge, startWidgetBridge } from "./widget-bridge.js";
 import { isWidgetSocketPath, renderWidgetFrame, renderWidgetLoader, widgetFrameCsp } from "./widget-page.js";
@@ -4306,20 +4307,75 @@ async function channelStatsSamples(ch: Channel): Promise<MsgSample[]> {
   return [...main, ...subs];
 }
 
-// Sum of every agent the caller may SEE (a member → their groups; admin → all) —
-// so the total means the same thing per viewer. Reads happen async and one agent
-// at a time, so the single-threaded server stays responsive even on a big fleet;
-// the per-file cache makes a repeat open cheap.
+// The instance's durable usage ledger (src/usage-ledger.ts). It replaces summing
+// the OPEN agents' current transcripts, which under-reported: a closed agent, a
+// previous session and a transcript Claude Code had already cleaned up all fell
+// out of the total. The first sweep backfills from whatever transcripts are still
+// on disk; later sweeps read only the bytes appended since.
+const usageLedger = new UsageLedgerStore(path.join(os.homedir(), ".shadok-ai", "usage", instanceKey() + ".json"));
+
+// Every transcript that belongs to this instance: the project dirs of its launch
+// dir, of every channel's cwd and of its worktree / self-repo bases, under every
+// home its agents write to (multi-tenant agents write under their group's home).
+// Each open channel's own file is added explicitly, so a transcript that drifted
+// to another project dir (see `sessionFilePath`) is still read.
+async function instanceTranscripts(): Promise<Transcript[]> {
+  const channels = loadChannels();
+  const homes = new Set<string>([os.homedir()]);
+  const exact = new Set<string>([encodeProjectDir(process.cwd())]);
+  for (const ch of channels) {
+    homes.add(channelStateHome(ch));
+    if (ch.cwd) exact.add(encodeProjectDir(ch.cwd));
+  }
+  const out: Transcript[] = [];
+  for (const home of homes) {
+    const prefixes = [path.join(home, ".shadok-ai", "worktrees"), path.join(home, ".shadok-ai", "self")].map(encodeProjectDir);
+    out.push(...(await listTranscripts(home, exact, prefixes)));
+  }
+  for (const ch of channels) {
+    const live = sessions.get(ch.sessionId);
+    const file = sessionFilePath(live ? live.cwd : ch.cwd, ch.sessionId, live ? live.transcriptHome : channelStateHome(ch));
+    out.push({ file, sessionId: ch.sessionId });
+  }
+  return out;
+}
+
+function sweepUsageLedger(): Promise<void> {
+  const meta: Record<string, SessionMeta> = {};
+  for (const ch of loadChannels()) meta[ch.sessionId] = { name: ch.name, group: ch.group ?? null };
+  return usageLedger.sweep(instanceTranscripts, meta);
+}
+
+// Totals over the agents the caller may see — open ones as everywhere else, and
+// closed ones by the group they were last seen in (`sessionScope`). Until the
+// first backfill has finished, the open agents' live figures are served instead,
+// flagged, rather than holding the request for a gigabyte read.
 app.get("/instance/stats", async (req, res) => {
   const box = restrictedBoxOf(req);
-  const visible = visibleChannels(loadChannels(), loadGroups(), viewerFor(currentAccount(req))).filter(
-    (ch) => !box || ownedByPeer(ch, box),
-  );
-  const all: MsgSample[] = [];
-  for (const ch of visible) {
-    for (const s of await channelStatsSamples(ch)) all.push(s);
+  const channels = loadChannels();
+  const groups = loadGroups();
+  const viewer = viewerFor(currentAccount(req));
+  if (!usageLedger.ledger.backfilled) {
+    void sweepUsageLedger().catch(() => {});
+    const visible = visibleChannels(channels, groups, viewer).filter((ch) => !box || ownedByPeer(ch, box));
+    const all: MsgSample[] = [];
+    for (const ch of visible) {
+      for (const s of await channelStatsSamples(ch)) all.push(s);
+    }
+    return res.json({ windows: windowStats(all, Date.now()), agents: visible.length, scope: "open", backfilling: true });
   }
-  res.json({ windows: windowStats(all, Date.now()), agents: visible.length });
+  await sweepUsageLedger().catch(() => {});
+  const include = sessionScope(channels, usageLedger.ledger.sessions, groups, viewer, box, (ch) => ownedByPeer(ch, box!));
+  const now = Date.now();
+  const buckets = usageLedger.buckets();
+  let since: number | null = null;
+  for (const b of buckets) if (include(b.s) && (since === null || b.t < since)) since = b.t;
+  res.json({
+    windows: ledgerWindows(buckets, now, include),
+    agents: activeSessions(buckets, now, include),
+    scope: "ledger",
+    since,
+  });
 });
 
 // ── Crons (scheduled channel prompts) ───────────────────────────────────────
@@ -16004,6 +16060,11 @@ server.listen(port, HOST, () => {
   // Cron scheduler: prime nextRun then tick every 30s (unref'd so it never
   // keeps the process alive on its own).
   primeCrons();
+  // The usage ledger: a first sweep shortly after boot (the backfill, off the
+  // critical path), then every 5 minutes so the record keeps up even when
+  // nobody opens the stats.
+  setTimeout(() => void sweepUsageLedger().catch(() => {}), 30_000).unref();
+  setInterval(() => void sweepUsageLedger().catch(() => {}), 5 * 60_000).unref();
   const cronTimer = setInterval(cronTick, 30_000);
   cronTimer.unref();
   // Connected accounts: expiry warnings, lapsed drafts — hourly, plus once soon after boot.
