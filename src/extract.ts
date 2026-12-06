@@ -165,6 +165,19 @@ export function detectDialog(screen: string): TuiDialog | null {
       current = null;
       continue;
     }
+    // The cursor on a multi-select's "Submit" row, under the last option. The
+    // question is still open — Enter there opens the recap — but no numbered
+    // line carries the ❯ any more, so without this the group read as a stale
+    // scrollback dialog and the open question was announced as a finished
+    // turn: it vanished from the chat while the terminal still showed it.
+    if (group && /^\s*❯\s*Submit\s*$/.test(lines[i])) {
+      // Close the group as the plain "Submit" row does, so the "Chat about
+      // this" below the rule stays out of it exactly as it does otherwise.
+      group.hasSelector = true;
+      current = null;
+      group = null;
+      continue;
+    }
     const m = lines[i].match(optionRe);
     if (m) {
       if (!group) {

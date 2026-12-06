@@ -519,6 +519,15 @@ export function selectedOptionN(screen: string): number | null {
   return null;
 }
 
+/**
+ * Is the ❯ cursor on a multi-select's "Submit" row — the unnumbered line the
+ * CLI draws under the last option (`❯    Submit`)? The question is still open
+ * there: Enter on it opens the recap page.
+ */
+export function cursorOnSubmitRow(screen: string): boolean {
+  return /^\s*❯\s*Submit\s*$/m.test(screen);
+}
+
 /** The slice of a pilot `moveToOption` needs: read the screen, press a key, and
  *  wait until the screen satisfies a predicate. Both PtyPilot and TmuxPilot match
  *  it; a fake one lets the overshoot regression be tested without a real TUI. */
@@ -542,6 +551,17 @@ export interface DialogPilot {
  */
 export async function moveToOption(pilot: DialogPilot, n: number): Promise<boolean> {
   let cur = selectedOptionN(pilot.screen());
+  // The cursor parked on a multi-select's own "Submit" row (below the last
+  // option) has no number to read. One step up brings it back onto the list.
+  if (cur === null && cursorOnSubmitRow(pilot.screen())) {
+    pilot.press("up");
+    try {
+      await pilot.waitFor((s) => selectedOptionN(s) !== null, { timeoutMs: 2000 });
+    } catch {
+      return false;
+    }
+    cur = selectedOptionN(pilot.screen());
+  }
   if (cur === null) return false; // unreadable cursor: the caller deals with it
   for (let i = 0; i < 16 && cur !== n; i++) {
     const from = cur;
@@ -868,4 +888,61 @@ export async function typeIntoBox(
 
 function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** What `typeFreeText` needs: `moveToOption`'s slice, plus typing. */
+export interface FreeTextPilot extends DialogPilot {
+  write(text: string): void;
+}
+
+/** One line of free text as the TUI's field takes it: no newline (Enter
+ *  would submit mid-answer), runs of whitespace folded. */
+export function freeTextLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/** Does option `n`'s label on this screen show the typed answer? Compared on a
+ *  prefix, because a long answer wraps or is cut at the screen's edge. */
+export function freeTextShows(screen: string, n: number, text: string, parse: (s: string) => { options: { n: number; label: string }[] } | null): boolean {
+  const probe = text.slice(0, 16);
+  const opt = parse(screen)?.options.find((o) => o.n === n);
+  return !!opt && opt.label.startsWith(probe);
+}
+
+/**
+ * Types an answer into a dialog's "Type something" option — and PROVES it
+ * landed before anyone presses Enter.
+ *
+ * The old sequence was blind: the option's digit, a fixed 700ms, a bracketed
+ * paste, 400ms, Enter. Measured against a real CLI (2.1.337), the paste
+ * sometimes never reached the field: the cursor sat on the option, the field
+ * stayed empty, and the Enter that followed confirmed nothing. The dialog
+ * stayed exactly as it was, so nothing was re-published either — the web card
+ * sat disabled after "Send" with no word. Arrow navigation (waited on) and
+ * plain typing are what the CLI reliably takes, and the screen is checked
+ * before returning, so the caller can tell the person instead of guessing.
+ */
+export async function typeFreeText(
+  pilot: FreeTextPilot,
+  n: number,
+  text: string,
+  parse: (s: string) => { options: { n: number; label: string }[] } | null,
+): Promise<"typed" | "no-cursor" | "not-typed"> {
+  const line = freeTextLine(text);
+  if (!(await moveToOption(pilot, n))) {
+    // Older dialogs select by digit; give it one chance, and check it.
+    pilot.write(String(n));
+    try {
+      await pilot.waitFor((s) => selectedOptionN(s) === n, { timeoutMs: 2000 });
+    } catch {
+      return "no-cursor";
+    }
+  }
+  pilot.write(line);
+  try {
+    await pilot.waitFor((s) => freeTextShows(s, n, line, parse), { timeoutMs: 4000 });
+  } catch {
+    return "not-typed";
+  }
+  return "typed";
 }
