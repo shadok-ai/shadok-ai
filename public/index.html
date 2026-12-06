@@ -313,22 +313,39 @@
   #verMenu {
     position: fixed; top: 42px; left: 12px; z-index: 1001;
     background: var(--menu-bg); border: 1px solid var(--line); border-radius: 6px;
-    padding: 10px 12px; font-family: var(--sans); font-size: 12px;
+    padding: 4px 14px 12px; font-family: var(--sans); font-size: 12px;
     /* Cap the width: without it, this fixed box shrink-to-fits to its content
-       and the accrued rows/hints/selects stretch it across the viewport. The
-       cap keeps a normal dropdown width and lets the hint lines wrap. */
-    min-width: 210px; max-width: min(360px, calc(100vw - 24px));
+       and the accrued rows/hints/selects stretch it across the viewport. */
+    width: min(340px, calc(100vw - 24px));
+    box-sizing: border-box;
+    /* And the HEIGHT: a fixed box is not scrolled by the page, so the rows past
+       the bottom of the screen were simply out of reach. */
+    max-height: calc(100dvh - 54px); overflow-y: auto; overscroll-behavior: contain;
     box-shadow: 0 6px 20px rgba(0,0,0,0.5);
   }
-  #verMenu .vm-row { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 4px; }
-  #verMenu .vm-label { color: var(--text-dim); }
-  #verMenu .vm-check { display: flex; align-items: center; gap: 6px; margin-top: 9px; cursor: pointer; }
-  #verMenu .vm-hint { color: var(--text-dim); font-size: 10px; margin-top: 7px; line-height: 1.4; }
+  #verMenu .vm-sec { padding: 10px 0 8px; }
+  #verMenu .vm-sec + .vm-sec { border-top: 1px solid var(--line); }
+  #verMenu .vm-title { margin: 0 0 6px; font-size: 10px; font-weight: 600; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--text-dim); }
+  #verMenu .vm-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 24px; }
+  #verMenu .vm-row > :last-child { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+  #verMenu .vm-row select { max-width: 62%; font: inherit; font-size: 12px; text-align: left; text-align-last: left; color: var(--text);
+    background: var(--panel, transparent); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+  #verMenu .vm-row select:hover:not(:disabled) { border-color: var(--amber); }
+  #verMenu .vm-row select:disabled { opacity: .6; cursor: default; }
+  #verMenu .vm-label { color: var(--text-dim); flex: none; }
+  #verMenu .vm-check { display: flex; align-items: center; gap: 6px; min-height: 24px; margin-top: 2px; cursor: pointer; }
+  #verMenu .vm-hint { color: var(--text-dim); font-size: 11px; margin: 1px 0 4px; line-height: 1.4; }
+  #verMenu .vm-hint:empty, #verMenu .vm-hint[hidden] { display: none; }
   #verMenu .vm-hint.danger { color: #e2564a; }
-  #verMenu .vm-btn { margin-top: 10px; width: 100%; padding: 6px 10px; font-size: 11px; cursor: pointer;
-    color: var(--text, #e8e8ea); background: transparent; border: 1px solid var(--line, #3a3d42); border-radius: 6px; }
-  #verMenu .vm-btn:hover { border-color: var(--amber, #d0a000); }
+  /* Actions read as menu items, not as a stack of full-width outlined boxes. */
+  #verMenu .vm-actions { display: flex; flex-direction: column; margin: 4px -8px 0; }
+  #verMenu .vm-actions:not(:has(> .vm-btn:not([hidden]))) { display: none; }
+  #verMenu .vm-btn { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; font-size: 12px;
+    text-align: left; cursor: pointer; color: var(--text, #e8e8ea); background: transparent; border: 0; border-radius: 8px; }
+  #verMenu .vm-btn:hover:not(:disabled), #verMenu .vm-btn:focus-visible { background: var(--amber-soft); }
   #verMenu .vm-btn:disabled { opacity: 0.5; cursor: default; }
+  #verMenu .vm-btn[hidden] { display: none; }
   /* Per-tab context menu (right-click) — same skin as #verMenu, but placed at
      the cursor. Home for the per-channel actions. */
   #tabMenu {
@@ -3715,86 +3732,114 @@
   </div>
 </header>
 
-<div id="verMenu" hidden>
-  <div class="vm-row"><span class="vm-label">Running</span><span id="vmCurrent">—</span></div>
-  <div class="vm-row"><span class="vm-label">Latest</span><span id="vmLatest">—</span></div>
-  <!-- Which Claude account this cockpit runs on, and when its sign-in expires.
-       Filled from /auth when the menu opens (instance-global, not per tab). -->
-  <div class="vm-row"><span class="vm-label">Account</span><span id="vmAccount">—</span></div>
-  <div class="vm-row"><span class="vm-label">Token</span><span id="vmToken">—</span></div>
-  <!-- Optional dedicated claude.ai login that feeds ONLY the 5h/7d gauges (a
-       setup-token cannot read usage). Hidden until /auth says it applies. -->
-  <div class="vm-row" id="vmGaugeRow" hidden><span class="vm-label">Usage gauge</span><span id="vmGauge">—</span></div>
-  <button class="vm-btn" id="gaugeLoginBtn" type="button" hidden data-ico="stats" data-ico-size="13">Usage gauge login…</button>
-  <!-- Re-login to Claude without waiting for the token to lapse. Shown when
-       signed in (signed out, the sign-in card opens on its own) — and on a
-       migrated multi-tenant instance whenever the AGENTS' credential is known,
-       whatever the server's own sign-in says (agentCredentialRows). -->
-  <button class="vm-btn" id="reloginBtn" type="button" hidden data-ico="reload" data-ico-size="13">Re-login to Claude</button>
-  <!-- Rotate the long-lived subscription token group agents authenticate with
-       (multi-tenant + admin only). Shown by renderAuthRows when a token is held. -->
-  <button class="vm-btn" id="mtTokenReplaceBtn" type="button" hidden data-ico="key" data-ico-size="13">Replace subscription token…</button>
-  <!-- Agent auth mode: token vs per-user login (for claude.ai connectors).
-       Multi-tenant + admin only; shown by renderAuthRows. -->
-  <button class="vm-btn" id="agentAuthBtn" type="button" hidden data-ico="plug" data-ico-size="13">Agent auth &amp; connectors…</button>
-  <button class="vm-btn" id="backendBtn" type="button" data-ico="gear" data-ico-size="13">Model backend…</button>
-  <!-- The instance context every agent receives at spawn (src/instance-context.ts). -->
-  <button class="vm-btn" id="instanceContextBtn" type="button" data-ico="compass" data-ico-size="13">Instance context…</button>
-  <label class="vm-check"><input type="checkbox" id="autoUpdateChk"><span>Auto-update</span></label>
-  <div class="vm-hint" id="vmHint"></div>
-  <div class="vm-row"><span class="vm-label">Channel</span>
-    <select id="updChannelSel">
-      <option value="beta">beta — promoted releases</option>
-      <option value="alpha">alpha — every merge</option>
-    </select>
-  </div>
-  <div class="vm-hint" id="vmChannelHint"></div>
-  <div class="vm-row"><span class="vm-label">Permissions</span>
-    <select id="permModeSel">
-      <option value="default">Ask before each action</option>
-      <option value="acceptEdits">Auto-apply edits</option>
-      <option value="auto">Auto mode — no prompts</option>
-      <option value="bypassPermissions">Bypass — 0 questions ⚠</option>
-    </select>
-  </div>
-  <div class="vm-hint" id="vmModeHint"></div>
-  <label class="vm-check"><input type="checkbox" id="ledgerChk"><span>Shared ledger</span></label>
-  <div class="vm-hint" id="vmLedgerHint"></div>
-  <label class="vm-check"><input type="checkbox" id="muteInstanceChk"><span>Mute this instance</span></label>
-  <div class="vm-hint" id="vmMuteHint">No favicon change, title badge, blink or sound — for every agent, on every tab of this instance.</div>
-  <label class="vm-check"><input type="checkbox" id="pushChk"><span>Notify this device</span></label>
-  <div class="vm-hint" id="vmPushHint"></div>
-  <button class="vm-btn" id="pushTestBtn" type="button" hidden>Send a test notification</button>
-  <div class="vm-row"><span class="vm-label">Default model</span>
-    <select id="defModelSel"><option value="">Claude Code's own default</option></select>
-  </div>
-  <div class="vm-hint" id="vmModelHint"></div>
+<div id="verMenu" hidden role="dialog" aria-label="Instance settings">
+  <!-- Grouped into sections, and scrollable: the flat list had grown past the
+       height of a laptop screen, and a fixed box cannot be scrolled by the page. -->
+  <section class="vm-sec" aria-labelledby="vmSecVersion">
+    <h3 class="vm-title" id="vmSecVersion">Version</h3>
+    <div class="vm-row"><span class="vm-label">Running</span><span id="vmCurrent">—</span></div>
+    <div class="vm-row"><span class="vm-label">Latest</span><span id="vmLatest">—</span></div>
+    <label class="vm-check"><input type="checkbox" id="autoUpdateChk"><span>Auto-update</span></label>
+    <div class="vm-hint" id="vmHint"></div>
+    <div class="vm-row"><span class="vm-label">Channel</span>
+      <select id="updChannelSel" aria-label="Release channel">
+        <option value="beta">beta — promoted releases</option>
+        <option value="alpha">alpha — every merge</option>
+      </select>
+    </div>
+    <div class="vm-hint" id="vmChannelHint"></div>
+  </section>
+  <section class="vm-sec" aria-labelledby="vmSecAccount">
+    <h3 class="vm-title" id="vmSecAccount">Claude account</h3>
+    <!-- Which Claude account this cockpit runs on, and when its sign-in expires.
+         Filled from /auth when the menu opens (instance-global, not per tab). -->
+    <div class="vm-row"><span class="vm-label">Account</span><span id="vmAccount">—</span></div>
+    <div class="vm-row"><span class="vm-label">Token</span><span id="vmToken">—</span></div>
+    <!-- Optional dedicated claude.ai login that feeds ONLY the 5h/7d gauges (a
+         setup-token cannot read usage). Hidden until /auth says it applies. -->
+    <div class="vm-row" id="vmGaugeRow" hidden><span class="vm-label">Usage gauge</span><span id="vmGauge">—</span></div>
+    <div class="vm-actions">
+      <!-- Re-login to Claude without waiting for the token to lapse. Shown when
+           signed in (signed out, the sign-in card opens on its own) — and on a
+           migrated multi-tenant instance whenever the AGENTS' credential is known,
+           whatever the server's own sign-in says (agentCredentialRows). -->
+      <button class="vm-btn" id="reloginBtn" type="button" hidden data-ico="reload" data-ico-size="13">Re-login to Claude</button>
+      <button class="vm-btn" id="gaugeLoginBtn" type="button" hidden data-ico="stats" data-ico-size="13">Usage gauge login…</button>
+      <!-- Rotate the long-lived subscription token group agents authenticate with
+           (multi-tenant + admin only). Shown by renderAuthRows when a token is held. -->
+      <button class="vm-btn" id="mtTokenReplaceBtn" type="button" hidden data-ico="key" data-ico-size="13">Replace subscription token…</button>
+      <!-- Agent auth mode: token vs per-user login (for claude.ai connectors).
+           Multi-tenant + admin only; shown by renderAuthRows. -->
+      <button class="vm-btn" id="agentAuthBtn" type="button" hidden data-ico="plug" data-ico-size="13">Agent auth &amp; connectors…</button>
+      <button class="vm-btn" id="backendBtn" type="button" data-ico="gear" data-ico-size="13">Model backend…</button>
+    </div>
+  </section>
+  <section class="vm-sec" aria-labelledby="vmSecAgents">
+    <h3 class="vm-title" id="vmSecAgents">New agents</h3>
+    <div class="vm-row"><span class="vm-label">Permissions</span>
+      <select id="permModeSel" aria-label="Permission mode">
+        <option value="default">Ask before each action</option>
+        <option value="acceptEdits">Auto-apply edits</option>
+        <option value="auto">Auto mode — no prompts</option>
+        <option value="bypassPermissions">Bypass — 0 questions ⚠</option>
+      </select>
+    </div>
+    <div class="vm-hint" id="vmModeHint"></div>
+    <div class="vm-row"><span class="vm-label">Default model</span>
+      <select id="defModelSel" aria-label="Default model"><option value="">Claude Code's own default</option></select>
+    </div>
+    <div class="vm-hint" id="vmModelHint"></div>
+    <label class="vm-check"><input type="checkbox" id="ledgerChk"><span>Shared ledger</span></label>
+    <div class="vm-hint" id="vmLedgerHint"></div>
+    <div class="vm-actions">
+      <!-- The instance context every agent receives at spawn (src/instance-context.ts). -->
+      <button class="vm-btn" id="instanceContextBtn" type="button" data-ico="compass" data-ico-size="13">Instance context…</button>
+    </div>
+  </section>
+  <section class="vm-sec" aria-labelledby="vmSecNotify">
+    <h3 class="vm-title" id="vmSecNotify">Notifications</h3>
+    <label class="vm-check"><input type="checkbox" id="muteInstanceChk"><span>Mute this instance</span></label>
+    <div class="vm-hint" id="vmMuteHint">No favicon, badge, blink or sound for any agent, on every tab.</div>
+    <label class="vm-check"><input type="checkbox" id="pushChk"><span>Notify this device</span></label>
+    <div class="vm-hint" id="vmPushHint"></div>
+    <div class="vm-actions">
+      <button class="vm-btn" id="pushTestBtn" type="button" hidden>Send a test notification</button>
+    </div>
+  </section>
   <!-- Dictation (src/whisper.ts): the model every voice note is transcribed
        with, and how its language is chosen — the language also tells the web
        Dictate button's browser recogniser what to listen for. -->
-  <div class="vm-row"><span class="vm-label">Dictation</span>
-    <select id="sttModelSel" aria-label="Dictation model"></select>
-  </div>
-  <div class="vm-row"><span class="vm-label">Spoken language</span>
-    <select id="sttLangSel" aria-label="Spoken language">
-      <option value="smart">Follow the conversation</option>
-      <option value="auto">Detect from the audio only</option>
-      <option value="en">Always English</option>
-      <option value="fr">Always French</option>
-      <option value="es">Always Spanish</option>
-      <option value="de">Always German</option>
-      <option value="it">Always Italian</option>
-      <option value="pt">Always Portuguese</option>
-      <option value="nl">Always Dutch</option>
-    </select>
-  </div>
-  <div class="vm-hint" id="vmSttHint"></div>
-  <button class="vm-btn" id="restartAllBtn" type="button">Restart all agents</button>
-  <div class="vm-hint" id="vmRestartHint">Respawn every agent (they resume with history).</div>
-  <!-- Only the agents flagged as running on the OLD Claude Code binary (their ↻
-       badge). Shown only when there are any. -->
-  <button class="vm-btn" id="reloadUpdatesBtn" type="button" hidden>Reload agents to apply update</button>
-  <div class="vm-hint" id="vmReloadUpdatesHint" hidden></div>
+  <section class="vm-sec" aria-labelledby="vmSecStt">
+    <h3 class="vm-title" id="vmSecStt">Voice notes</h3>
+    <div class="vm-row"><span class="vm-label">Model</span>
+      <select id="sttModelSel" aria-label="Dictation model"></select>
+    </div>
+    <div class="vm-row"><span class="vm-label">Language</span>
+      <select id="sttLangSel" aria-label="Spoken language">
+        <option value="smart">Follow the conversation</option>
+        <option value="auto">Detect from the audio only</option>
+        <option value="en">Always English</option>
+        <option value="fr">Always French</option>
+        <option value="es">Always Spanish</option>
+        <option value="de">Always German</option>
+        <option value="it">Always Italian</option>
+        <option value="pt">Always Portuguese</option>
+        <option value="nl">Always Dutch</option>
+      </select>
+    </div>
+    <div class="vm-hint" id="vmSttHint"></div>
+  </section>
+  <section class="vm-sec" aria-labelledby="vmSecMaint">
+    <h3 class="vm-title" id="vmSecMaint">Maintenance</h3>
+    <div class="vm-actions">
+      <button class="vm-btn" id="restartAllBtn" type="button" data-ico="reload" data-ico-size="13">Restart all agents</button>
+      <!-- Only the agents flagged as running on the OLD Claude Code binary (their ↻
+           badge). Shown only when there are any. -->
+      <button class="vm-btn" id="reloadUpdatesBtn" type="button" hidden>Reload agents to apply update</button>
+    </div>
+    <div class="vm-hint" id="vmRestartHint">Every agent respawns and resumes with its history.</div>
+    <div class="vm-hint" id="vmReloadUpdatesHint" hidden></div>
+  </section>
 </div>
 
 <div id="secretsOverlay" class="overlay" hidden>
@@ -11701,8 +11746,8 @@
   // model starts its download on the server; the row follows it to the end.
   let speechInfo = null, speechPoll = null;
   const STT_LANG_HINT = {
-    smart: "Language: detected from the audio. When that is unsure, what you typed here and your browser's language decide.",
-    auto: "Language: detected from the audio alone.",
+    smart: "Language from the audio; when unsure, from what you type and your browser's language.",
+    auto: "Language from the audio alone.",
   };
   function renderSpeech(note) {
     const sel = $("sttModelSel"), lang = $("sttLangSel"), hint = $("vmSttHint");
@@ -11731,8 +11776,8 @@
       cur.state === "failed" ? "Could not be installed: " + (cur.reason || "unknown error") + ". Pick it again to retry." :
       cur.state === "absent" ? "Downloaded with the first voice note." : "";
     // Said where dictation is configured: the web button is not this model.
-    const web = "The model transcribes Telegram and WhatsApp voice notes. The web Dictate button is written live by the browser (Chrome, Edge, Safari), in the language of the conversation — the audio goes to the browser's maker, not to this server.";
-    hint.textContent = note || [cur.note, state, STT_LANG_HINT[speechInfo.language] || "Language: every clip is transcribed as the one chosen.", web].filter(Boolean).join(" ");
+    const web = "Telegram and WhatsApp voice notes. The web 🎙 button uses the browser's own recogniser (its audio goes to the browser's maker).";
+    hint.textContent = note || [cur.note, state, web, STT_LANG_HINT[speechInfo.language] || "Every clip is transcribed in the language chosen."].filter(Boolean).join(" ");
     // Follow a download to its end, only while the menu is open.
     clearTimeout(speechPoll);
     if ((cur.state === "downloading" || cur.state === "checking") && !verMenu.hidden) speechPoll = setTimeout(loadSpeech, 2000);
