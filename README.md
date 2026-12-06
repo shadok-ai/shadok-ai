@@ -2286,6 +2286,11 @@ Main API:
 restart. `examples/two-turns.mjs` shows a two-turn conversation;
 `debug/probe.mjs` logs the terminal sequences exchanged (useful when a CLI
 update breaks the detection).
+`debug/ask-bench.mjs` drives a real agent through every shape of
+`AskUserQuestion` (single and multi select, free text, multi-question forms,
+side-by-side previews) over the same WebSocket messages as the web client, and
+checks the answer the CLI actually recorded — run it after a Claude Code update
+that might have changed how its dialogs take keys.
 
 ## Known limits
 

@@ -40,7 +40,7 @@ import {
 import { extractLiveText } from "../public/live-text.js";
 import { claudeUpdateState } from "../public/update-ready.js";
 import { findTransientErrors, newTransientErrors, RETRY_DELAYS_MS } from "./retry.js";
-import { backgroundTasks, screenShowsWork, inputBoxVisible, moveToOption, boxText, SubmitError, IdleTimeoutError, keepWaitingAfterTimeout, idleTimeoutMessage } from "./detect.js";
+import { backgroundTasks, screenShowsWork, inputBoxVisible, moveToOption, typeFreeText, freeTextLine, cursorOnSubmitRow, boxText, SubmitError, IdleTimeoutError, keepWaitingAfterTimeout, idleTimeoutMessage } from "./detect.js";
 import {
   submitRecoveryVerdict,
   submitWithRecovery,
@@ -13700,7 +13700,14 @@ async function selectOption(pilot: Pilot, n: number): Promise<void> {
  * with zero boxes checked — hence an "empty answer".
  */
 async function toggleOption(pilot: Pilot, n: number): Promise<void> {
-  if (await moveToOption(pilot, n)) pilot.write(" ");
+  const d = detectDialog(pilot.screen());
+  if (!(await moveToOption(pilot, n))) return;
+  // The free-text option (the last one, right above the list's "Submit" row)
+  // is a text FIELD once the cursor is on it: a space would be typed into the
+  // answer instead of toggling the box. Enter toggles it (CLI 2.1.337).
+  const freeText = !!d && d.options[d.options.length - 1]?.n === n && /^\s*❯?\s*Submit\s*$/m.test(pilot.screen());
+  if (freeText) pilot.press("enter");
+  else pilot.write(" ");
 }
 
 /** Pattern of the summary page reached with Tab from a multi-select. */
@@ -15328,23 +15335,57 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
         }
 
         case "freetext": {
-          // "Type something" option: digit → paste the text → Enter.
+          // "Type something" option: reach it, type the answer, and check the
+          // screen shows it before committing anything (`typeFreeText`).
           if (!session) return fail("no session started");
           if (!mayDriveSession(session.id)) return fail("you are not entitled to drive this agent", "forbidden");
-          if (!detectDialog(session.pilot.screen()))
+          const before = detectDialog(session.pilot.screen());
+          if (!before)
             return fail(session.busy ? "a response is already in progress" : "this dialog is no longer active");
-          const t = msg.text.trim();
+          const t = freeTextLine(msg.text);
           if (!t) return;
           session.answering++;
           try {
-            session.pilot.write(String(msg.n));
-            await sleep(700);
-            session.pilot.write(`\x1b[200~${t}\x1b[201~`);
-            await sleep(400);
+            const typed = await typeFreeText(session.pilot, msg.n, t, detectDialog);
+            if (typed !== "typed") {
+              // Nothing was committed: hand the question back, live, so the card
+              // can be used again — and say why, instead of a card that stays
+              // greyed out after "Send" with no word.
+              session.lastDialogKey = null;
+              publishDialog(session, detectDialog(session.pilot.screen()) ?? before);
+              return fail("your answer could not be typed into the question — please send it again");
+            }
+            if (before.multi) {
+              // In a multi-select, typing CHECKS the box by itself, and Enter
+              // TOGGLES it — the old unconditional Enter unchecked the answer
+              // just typed. Only press it if the box is not checked yet, and
+              // leave the submit to the person's "Submit selection".
+              const live = session;
+              const opt = () => detectDialog(live.pilot.screen())?.options.find((o) => o.n === msg.n);
+              if (opt() && !opt()!.checked) {
+                session.pilot.press("enter");
+                await session.pilot
+                  .waitFor((scr) => !!detectDialog(scr)?.options.find((o) => o.n === msg.n)?.checked, { timeoutMs: 3000 })
+                  .catch(() => {});
+              }
+              const d = detectDialog(session.pilot.screen());
+              session.lastDialogKey = null;
+              if (d) publishDialog(session, d);
+              else await finishTurn(session);
+              return;
+            }
             session.pilot.press("enter");
-            await sleep(600);
-            const d = detectDialog(session.pilot.screen());
-            if (d) {
+            // Wait for the question to move on (next question of a form, or gone)
+            // rather than a fixed delay that a lagging screen mirror outruns.
+            await session.pilot
+              .waitFor((scr) => {
+                const d = detectDialog(scr);
+                return !d || d.question !== before.question || SUBMIT_PAGE.test(scr);
+              }, { timeoutMs: 3000 })
+              .catch(() => {});
+            const scr = session.pilot.screen();
+            const d = detectDialog(scr);
+            if (d && !SUBMIT_PAGE.test(scr)) {
               // The next question of a form, or the same one again: either way a
               // fresh ask. Through publishDialog, so the key is recorded and the
               // watcher does not announce it a second time once we let go.
@@ -15373,6 +15414,14 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // whichever screen Tab produced, then decide.
           session.answering++;
           try {
+            // The cursor already on the list's own "Submit" row: Enter there IS
+            // the submit (it opens the recap), and Tab would leave the question.
+            if (cursorOnSubmitRow(session.pilot.screen())) {
+              session.pilot.press("enter");
+              await session.pilot.waitFor((scr) => SUBMIT_PAGE.test(scr) || !detectDialog(scr), { timeoutMs: 5000 }).catch(() => {});
+              await finishTurn(session);
+              return;
+            }
             session.pilot.press("tab");
             await session.pilot
               .waitFor(

@@ -355,9 +355,15 @@ of them (CLAUDE.md, invariant 2).
 
 - **single-select** (`choose n`): server moves the `❯` cursor with arrow keys to
   option n, then Enter. Digit keys don't work for preview-style dialogs.
-- **multi-select** (`toggle n`, then `confirm`): digit toggles the checkbox;
-  confirm is Tab → "Submit" page → Enter.
-- **free text** ("Type something", `freetext n text`): digit → paste → Enter.
+- **multi-select** (`toggle n`, then `confirm`): arrows to the option, Space
+  toggles it (Enter for the free-text option, where a space would be typed);
+  confirm is Tab → "Submit" page → Enter, or Enter when the cursor is already on
+  the list's own `Submit` row.
+- **free text** ("Type something", `freetext n text`): arrows to the option →
+  the text typed → wait until the option's label SHOWS it (`typeFreeText`) →
+  Enter for a single select. In a multi-select typing checks the box by itself
+  and Enter would uncheck it, so the answer waits for `confirm`. A field that
+  never shows the text hands the question back with an error (invariant 3).
 - A dialog already on screen at attach time is surfaced via `sendPendingDialog`
   (except the auto-answered resume-from-summary one).
 

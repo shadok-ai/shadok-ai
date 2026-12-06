@@ -82,6 +82,22 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
    entirely, which is why only an end-to-end run against a real tmux agent found
    it. `waitFor` (both pilots have it) polls until the move lands — correct on
    either transport.
+   **The free-text option ("Type something") is a FIELD, and nothing is committed
+   until the screen shows the text in it** (`typeFreeText`). The old `freetext`
+   was blind — digit, 700ms, bracketed paste, 400ms, Enter — and against CLI
+   2.1.337 the paste sometimes never landed: cursor on the option, field empty,
+   and the Enter confirmed nothing. The question on screen was unchanged, so
+   nothing was re-published and the web card sat greyed out after "Send". Now:
+   arrows (waited), the text typed, a check that the option's label shows it,
+   and on failure the question is handed back with an error. Three more
+   behaviours measured on the real CLI, each of which the old code got wrong:
+   in a MULTI-select, typing already CHECKS the free-text box and **Enter
+   toggles it** — so no Enter after typing there, and `toggle` on that option
+   presses Enter, because a space would be typed into the answer; and the
+   cursor can sit on the list's unnumbered `❯ Submit` row, which is still an
+   open question (`detectDialog` keeps it; `confirm` presses Enter there, since
+   Tab would leave the question). Missing that row announced an open question
+   as a finished turn — gone from the chat while the terminal still showed it.
 
 <a id="inv-4"></a>
 
