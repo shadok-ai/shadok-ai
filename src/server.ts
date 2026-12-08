@@ -10320,9 +10320,12 @@ function creatorTarget(
   const ch = found.ok ? chans.find((c) => c.sessionId === found.id) : undefined;
   const peer = peerName(req);
   const agent = peer ? null : callerOf(req).id;
+  const scope = peer ? peerScopeFor(req) : null;
+  const external =
+    !!ch && (loadGroups().find((g) => g.id === ch.group)?.nature === "external" || !!guestConversationOf(ch, loadTgOwner()));
   const verdict = filesAccessVerdict(
-    ch,
-    { peer, agent, person: !peer && !agent && !!currentAccount(req) },
+    ch ? { ...ch, external } : ch,
+    { peer, peerMember: scope === "member" || scope === "admin", agent, person: !peer && !agent && !!currentAccount(req) },
     ch ? mayActFor(req, ch.sessionId) : false,
   );
   if (!verdict.ok) {

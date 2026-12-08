@@ -1,8 +1,9 @@
 import { dropArgv } from "./osusers.js";
 
 /**
- * What the CREATOR of an agent may read and seed in it: its full transcript,
- * and the files of its working folder (read, and seeded with a starting set).
+ * What the CREATOR of an agent — and a member of its group — may read and seed
+ * in it: its full transcript, and the files of its working folder (read, and
+ * seeded with a starting set).
  *
  * The need is a test bench. A peer instance spawns an agent into an external
  * group to play a patient, drives it, and then has to judge what happened:
@@ -19,6 +20,9 @@ import { dropArgv } from "./osusers.js";
 export interface FilesCaller {
   /** A peer token's name (another instance), whatever its scope. */
   peer?: string | null;
+  /** That peer is a `member` or `admin` one — a MEMBER of the groups it was
+   *  added to, like a person invited by name. A `restricted` peer is not. */
+  peerMember?: boolean;
   /** The session id behind an agent's session key. */
   agent?: string | null;
   /** A person signed in to this cockpit (cookie, or the bootstrap admin). */
@@ -31,11 +35,15 @@ export interface FilesCaller {
  * The creator, and only the creator, among machine callers:
  *
  * - a PEER: the agent carries its name (`createdByPeer`, written at spawn from
- *   the token, never from the frame). Ownership alone, whatever the scope —
- *   exactly what lets a restricted peer resume, stop or diff its own agents,
- *   and nothing of anyone else's. A member peer does NOT get every agent it
- *   could see: a test bench reading real patients' conversations is the thing
- *   this rule exists to prevent;
+ *   the token, never from the frame) — ownership alone, whatever the scope,
+ *   exactly what lets a restricted peer resume, stop or diff its own agents.
+ *   A MEMBER (or admin) peer also reaches every agent of a group it was added
+ *   to (`mayAct`), as a person member reads their history in the cockpit: an
+ *   operator added such a peer to a group precisely so it could follow the
+ *   work there, and found it could read nothing. EXCEPT in an external group
+ *   (`target.external`): those are strangers' conversations, and a test bench
+ *   reading real patients' conversations is what the creator rule exists to
+ *   prevent — there, the creator only;
  * - an AGENT: it is the agent's parent (`parent`, validated at spawn) AND the
  *   group boundary lets it act on it — a parent link is a label a person can
  *   re-point, never a key into another group;
@@ -46,15 +54,33 @@ export interface FilesCaller {
  * parent, and it carries no peer token.
  */
 export function filesAccessVerdict(
-  target: { sessionId: string; parent?: string | null; createdByPeer?: string } | null | undefined,
+  target:
+    | {
+        sessionId: string;
+        parent?: string | null;
+        createdByPeer?: string;
+        /** It lives in an external group (a stranger's conversation, or one an
+         *  agent was spawned into). */
+        external?: boolean;
+      }
+    | null
+    | undefined,
   caller: FilesCaller,
   mayAct: boolean,
 ): { ok: true } | { ok: false; status: 403 | 404; error: string } {
   if (!target) return { ok: false, status: 404, error: "no such agent" };
   if (caller.peer) {
-    return target.createdByPeer === caller.peer
-      ? { ok: true }
-      : { ok: false, status: 403, error: "only the instance that created this agent may read its transcript and files" };
+    if (target.createdByPeer === caller.peer) return { ok: true };
+    if (caller.peerMember && !target.external && mayAct) return { ok: true };
+    return {
+      ok: false,
+      status: 403,
+      error: target.external
+        ? "in an external group, only the instance that created this agent may read its transcript and files"
+        : caller.peerMember
+          ? "not an agent of a group this instance is a member of"
+          : "only the instance that created this agent may read its transcript and files",
+    };
   }
   if (caller.agent) {
     if (target.parent !== caller.agent)
