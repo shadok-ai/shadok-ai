@@ -3267,3 +3267,33 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
     still be silent about the reason it is in it, and a retry loop with no trace
     is indistinguishable from a dead one: when the status was finally read, it
     took one reproduction against a throwaway session, not a code audit.
+
+<a id="inv-91"></a>
+
+89. **A flag on the command line is not what the model sees: Claude Code
+    replays the system prompt it RECORDED for a conversation on every resume.**
+    Since recording arrived (`prompt_snapshot` attachments in the transcript,
+    `--system-prompt-snapshot <on|off>`, on by default), the first request of a
+    conversation renders the system prompt — our `--append-system-prompt`
+    included — and every later request and every `--resume` sends that record
+    as-is, "even when a later launch passes different text, until the
+    conversation is compacted". A live instance edited a profile prompt and
+    restarted the agents through `POST /restart-all`: the new process carried
+    the new text on its command line, its start time was after the restart, and
+    the agent answered from the OLD prompt five times out of five (and the other
+    way round, two out of two), while a control that kept one prompt throughout
+    answered correctly. The only workaround they found was deleting the agent,
+    i.e. losing its history. The same trap made every "reload to apply" of a
+    pilot-prompt or instance-context change a silent no-op: the ↻ went dark
+    because the spawn fingerprint was re-recorded, and nothing changed.
+    The cure is the CLI's own switch, passed only when needed: on a resume whose
+    last record does not hold our merged appended prompt as an exact section,
+    `--system-prompt-snapshot off`, which renders the prompt fresh every request
+    (`src/prompt-snapshot.ts`). Not always: a record is what keeps the prompt
+    prefix byte-stable across resumes, i.e. the prompt cache warm. And not
+    stored: `off` never records, so the stale record stays the latest, and the
+    next resume reads the same verdict out of the transcript by itself. The
+    binary is checked for the flag first, because an older `claude` refuses to
+    start on an unknown option. Reading the transcript is the server reading a
+    file in the agent's writable HOME, so it opens regular files only and reads
+    a bounded tail.

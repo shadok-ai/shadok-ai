@@ -648,6 +648,10 @@ Enter to skip; you can add it later from the web UI).
   a profile edit that bumped no version still does. A `↻` lights up on the agent
   (hover for the reasons) and the **version menu** shows *Reload N agents to
   apply changes*; a reload respawns each one in place, keeping its history.
+  A changed role or pilot prompt really reaches the respawned agent: Claude Code
+  replays the system prompt it recorded for a conversation on every resume, so
+  when that record no longer holds the current text the cockpit resumes with
+  `--system-prompt-snapshot off`, and the history is kept.
   **You don't have to click it**: the cockpit applies it by itself as soon as the
   agent has nothing to lose — no turn running, no question waiting, nothing in
   its input box, no background shell or monitor, no child notification queued —
