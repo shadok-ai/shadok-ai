@@ -3053,51 +3053,83 @@
   #secretsList .s-del { color: #e26; }
   #secretsList .s-edit { color: var(--text-dim); }
   #secretsList .s-edit:hover { color: var(--amber); }
-  /* Le panneau Users n'avait AUCUN style : d'où les puces brutes et le nom, le
-     rôle et les boutons empilés les uns sous les autres. Même traitement que
-     #profilesList, dont il est le frère. */
-  #usersList { list-style: none; padding: 0; margin: 0 0 10px; }
-  #usersList li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; }
-  #usersList li:nth-child(odd) { background: rgba(255,255,255,.04); }
-  #usersList .pmeta { font-size: 12px; opacity: .7; }
-  #usersList button { background: none; border: 1px solid rgba(255,255,255,.15); border-radius: 5px; color: inherit; cursor: pointer; font-size: 12px; padding: 2px 8px; }
-  #usersList .u-actions { display: flex; gap: 6px; flex: none; }
-  #usersAdd { display: flex; gap: 8px; }
-  /* Two-factor: one block on top of the panel, for everyone signed in. */
-  #tfaBox { border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
-  #tfaBox .tfa-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  #tfaBox .tfa-why { font-size: 12px; opacity: .7; margin: 6px 0 0; }
-  #tfaBox ul { list-style: none; padding: 0; margin: 8px 0; }
-  #tfaBox li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; }
-  #tfaBox button { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.15); border-radius: 5px; color: inherit; cursor: pointer; font-size: 12px; padding: 3px 9px; }
-  #tfaBox .tfa-row { display: flex; gap: 6px; flex-wrap: wrap; }
-  #tfaCode { margin-top: 10px; border: 1px solid var(--amber); border-radius: 8px; padding: 8px 10px; background: rgba(224,164,74,.06); font-size: 12px; }
-  #tfaCode b { font-family: ui-monospace, monospace; font-size: 18px; letter-spacing: .12em; display: block; margin-top: 4px; user-select: all; }
-  #tfaErr { color: #e26; font-size: 12px; min-height: 0; margin-top: 6px; }
-  #usersAdd input { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.15); background: rgba(0,0,0,.25); color: inherit; }
-  #usersAdd select, #usersAdd button { padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.08); color: inherit; cursor: pointer; }
-  /* L'invitation est un OBJET à transmettre, pas une phrase : un encadré, une
-     URL en monospace qui se coupe n'importe où plutôt que de laisser une
-     traîne, et de quoi la copier sans la sélectionner à la souris. */
-  #inviteBox { margin-top: 12px; border: 1px solid var(--amber); border-radius: 8px; padding: 10px 12px; background: rgba(224,164,74,.06); }
-  #inviteBox .ib-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text-dim); }
+  /* ── Users panel: three tabs that never mix ──────────────────────────────
+     It used to be one scrolling column — two-factor, accounts, then invited
+     agents — with two look-alike forms (a bare "name" field, a bare "peer name"
+     field) and no title saying which one created what. People read the agent
+     form as a second way to add a user. Now a person, an invited agent and your
+     own sign-in each get their own tab, their own words, and a form with
+     labelled fields. Colours come from the theme tokens: the old rgba(white)
+     fills turned the inputs grey on the light theme. */
+  /* A fixed height: switching tabs must not make the panel jump under the cursor. */
+  .users-panel { width: min(620px, 100%); height: min(80vh, 760px); }
+  .users-panel .u-tabs { flex: 0 0 auto; display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .users-panel .u-tabs button {
+    background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+    color: var(--text-dim); cursor: pointer; font: inherit; font-size: 13px; font-weight: 500;
+    padding: 10px 10px 9px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .users-panel .u-tabs button:hover { color: var(--text); }
+  .users-panel .u-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--amber); }
+  .users-panel .u-count { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 9px; background: var(--bg-inset); border: 1px solid var(--line); color: var(--text-dim); }
+  .users-panel .u-count:empty { display: none; }
+  .users-panel .u-lede { font-size: 13px; line-height: 1.5; color: var(--text-dim); margin: 0 0 14px; }
+  .users-panel .u-lede b { color: var(--text); font-weight: 600; }
+  .users-panel .u-section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); margin: 0 0 6px; }
+  #usersList, #peersList { list-style: none; padding: 0; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  #usersList li, #peersList li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; }
+  #usersList li + li, #peersList li + li { border-top: 1px solid var(--line); }
+  #usersList li.u-empty, #peersList li.u-empty { color: var(--text-dim); font-size: 13px; justify-content: flex-start; }
+  #usersList .pmeta, #peersList .pmeta { font-size: 12px; color: var(--text-dim); margin-top: 1px; }
+  .users-panel .u-role { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-dim); margin-left: 6px; vertical-align: 1px; }
+  .users-panel .u-role.admin { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+  .users-panel .u-role.pending { border-style: dashed; }
+  #usersList .u-actions, #peersList .u-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: none; align-items: center; }
+  .users-panel .u-actions button, .users-panel .u-recover button, #tfaBox button, .users-panel .ib-head button {
+    background: var(--bg-raised); border: 1px solid var(--line); border-radius: 6px; color: inherit; cursor: pointer; font-size: 12px; padding: 3px 9px;
+  }
+  .users-panel .u-actions button:hover, .users-panel .u-recover button:hover, #tfaBox button:hover, .users-panel .ib-head button:hover { border-color: var(--amber); color: var(--amber); }
+  .users-panel .u-actions button.danger { color: var(--err); }
+  .users-panel .u-actions button.danger:hover { border-color: var(--err); color: var(--err); }
+  .users-panel .u-actions select { font-size: 12px; padding: 3px 6px; }
+  /* The creation form: a card with a title, labelled fields, one primary action. */
+  .users-panel .u-form { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--bg-inset); }
+  .users-panel .u-form-title { font-weight: 600; font-size: 14px; margin: 0 0 2px; }
+  .users-panel .u-form-hint { font-size: 12px; color: var(--text-dim); margin: 0 0 12px; line-height: 1.45; }
+  .users-panel .u-field { display: block; margin: 0 0 12px; }
+  .users-panel .u-field > .label { display: block; margin-bottom: 4px; }
+  .users-panel .u-field .opt { font-weight: 400; opacity: .8; }
+  .users-panel .u-form input:not([type=radio]), .users-panel .u-form textarea { background: var(--bg-raised); }
+  .users-panel .u-form textarea { resize: vertical; min-height: 54px; }
+  /* Role / access as cards: the choice IS the explanation. */
+  .users-panel .u-choices { display: grid; gap: 6px; }
+  .users-panel .u-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-raised); cursor: pointer; }
+  .users-panel .u-choice input { margin: 3px 0 0; accent-color: var(--amber); flex: none; }
+  .users-panel .u-choice:has(input:checked) { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--bg-raised)); }
+  .users-panel .u-choice:has(input:focus-visible) { outline: 2px solid var(--amber); outline-offset: 1px; }
+  .users-panel .u-choice b { font-size: 13px; }
+  .users-panel .u-choice span { display: block; font-size: 12px; color: var(--text-dim); line-height: 1.4; margin-top: 1px; }
+  .users-panel .u-form-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 4px; }
+  .users-panel .u-form-foot button.primary { padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+  .users-panel .u-fine { font-size: 11.5px; color: var(--text-dim); line-height: 1.45; margin: 10px 0 0; }
+  /* An invitation is an OBJECT to hand over, not a sentence: a box, a monospace
+     URL that breaks anywhere instead of trailing off, and a Copy button. */
+  #inviteBox, #peerInviteBox { margin: 0 0 14px; border: 1px solid var(--amber); border-radius: 8px; padding: 10px 12px; background: var(--amber-soft); }
+  .users-panel .ib-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text); font-weight: 500; }
+  .users-panel .ib-head button { flex: none; }
   #inviteBox .ib-url { margin-top: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.45; word-break: break-all; user-select: all; }
-  #inviteBox button { background: none; border: 1px solid rgba(255,255,255,.15); border-radius: 5px; color: inherit; cursor: pointer; font-size: 12px; padding: 2px 8px; flex: none; }
-  #inviteBox button:hover { border-color: var(--amber); color: var(--amber); }
-  .peers-sep { border: none; border-top: 1px solid rgba(255,255,255,.1); margin: 14px 0; }
-  #peersList { list-style: none; padding: 0; margin: 0 0 10px; }
-  #peersList li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; }
-  #peersList li:nth-child(odd) { background: rgba(255,255,255,.04); }
-  #peersList .pmeta { font-size: 12px; opacity: .7; }
-  #peersList button { background: none; border: 1px solid rgba(255,255,255,.15); border-radius: 5px; color: inherit; cursor: pointer; font-size: 12px; padding: 2px 8px; }
-  #peersAdd { display: flex; gap: 8px; flex-wrap: wrap; }
-  #peersAdd input { flex: 1; min-width: 120px; padding: 6px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.15); background: rgba(0,0,0,.25); color: inherit; }
-  #peersAdd select, #peersAdd button { padding: 6px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,.15); background: rgba(255,255,255,.08); color: inherit; cursor: pointer; }
-  #peerInviteBox { margin-top: 12px; border: 1px solid var(--amber); border-radius: 8px; padding: 10px 12px; background: rgba(224,164,74,.06); }
-  #peerInviteBox .ib-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text-dim); }
   #peerInviteBox .ib-prompt { margin-top: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; max-height: 260px; overflow: auto; user-select: all; }
-  #peerInviteBox button { background: none; border: 1px solid rgba(255,255,255,.15); border-radius: 5px; color: inherit; cursor: pointer; font-size: 12px; padding: 2px 8px; flex: none; }
-  #peerInviteBox button:hover { border-color: var(--amber); color: var(--amber); }
+  /* Two-factor: your own sign-in, in its own tab. */
+  #tfaBox { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  #tfaBox .tfa-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; }
+  #tfaBox .tfa-why { font-size: 12px; color: var(--text-dim); margin: 6px 0 0; }
+  #tfaBox ul { list-style: none; padding: 0; margin: 10px 0; }
+  #tfaBox li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 3px 0; }
+  #tfaBox li.u-empty { color: var(--text-dim); }
+  #tfaBox .tfa-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  #tfaCode { margin-top: 10px; border: 1px solid var(--amber); border-radius: 8px; padding: 8px 10px; background: var(--amber-soft); font-size: 12px; }
+  #tfaCode b { font-family: ui-monospace, monospace; font-size: 18px; letter-spacing: .12em; display: block; margin-top: 4px; user-select: all; }
+  #tfaErr { color: var(--err); font-size: 12px; min-height: 0; margin-top: 6px; }
   #secretsAdd { display: flex; flex-direction: column; gap: 8px; }
   #secretsAdd .sec-add-row, #relayForm { display: flex; gap: 8px; }
   #relayForm input { flex: 1; min-width: 0; }
@@ -4289,54 +4321,86 @@
 </div>
 
 <div id="usersOverlay" class="overlay" hidden>
-  <div class="sec-panel">
+  <div class="sec-panel modal users-panel" role="dialog" aria-labelledby="usersTitle">
     <div class="sec-head">
-      <strong>Users</strong>
+      <strong id="usersTitle">Users &amp; access</strong>
       <button id="usersClose" title="Close">✕</button>
     </div>
-    <div id="tfaBox">
-      <div class="tfa-head"><span>Two-factor sign-in: <b id="tfaState">…</b></span><button type="button" id="tfaToggle" hidden></button></div>
-      <p class="tfa-why" id="tfaWhy" hidden></p>
-      <ul id="tfaKeys"></ul>
-      <div class="tfa-row">
-        <button type="button" id="tfaAdd">Add a passkey on this device</button>
-        <button type="button" id="tfaOther">Add another device (code)</button>
-      </div>
-      <div id="tfaCode" hidden></div>
-      <div id="tfaErr"></div>
+    <!-- Three tabs that never mix: a PERSON signs in, an invited AGENT gets a
+         prompt to paste, and "My sign-in" is your own passkeys. A member only
+         ever sees the last one. -->
+    <div class="u-tabs" role="tablist" id="usersTabs">
+      <button type="button" role="tab" data-utab="people" id="utabPeople">People <span class="u-count" id="usersCount"></span></button>
+      <button type="button" role="tab" data-utab="agents" id="utabAgents">Invited agents <span class="u-count" id="peersCount"></span></button>
+      <button type="button" role="tab" data-utab="me" id="utabMe">My sign-in</button>
     </div>
-    <div id="usersAdmin">
-    <p class="sec-note">Accounts for <b>this instance</b> — another instance on this machine has its own. A member does everything you do; only an admin manages accounts. The instance password is the <code>admin</code> account.</p>
-    <ul id="usersList"></ul>
-    <form id="usersAdd">
-      <input id="userName" placeholder="name" autocomplete="off" spellcheck="false">
-      <select id="userRole"><option value="member">member</option><option value="admin">admin</option></select>
-      <button type="submit">Invite</button>
-    </form>
-    <div id="inviteBox" hidden>
-      <div class="ib-head"><span id="inviteWho"></span><button type="button" id="inviteCopy">Copy</button></div>
-      <div class="ib-url" id="inviteUrl"></div>
-    </div>
-    <hr class="peers-sep">
-    <p class="sec-note"><b>Invite an agent</b> — of yours, or a teammate's — to collaborate here. Like a user, but instead of a login it gets a <b>prompt to paste</b> into its own session. <b>restricted</b> (the default) only touches the agents it spawns; <b>member</b> acts like a user — it sees and drives the agents of the groups it belongs to; <b>admin</b> is a member that may also rewrite a profile's prompt. None of them can manage accounts, invite agents or change a profile's guardrails. <b>None of them is a key to a Private group either</b>: an invited agent reaches one the way a person does, once a member adds it to that group (the group's gear ▸ members) — and even then it cannot administer the group. You can change an agent's access below at any time — it keeps its key.</p>
-    <ul id="peersList"></ul>
-    <form id="peersAdd">
-      <input id="peerName" placeholder="peer name (e.g. brasdroit1)" autocomplete="off" spellcheck="false">
-      <input id="peerBrief" placeholder="brief — what should it do? (optional)" autocomplete="off">
-      <!-- restricted FIRST, so the selected-by-default option is the narrow one:
-           handing over the whole cockpit is a choice you make, never one you
-           forget to unmake. -->
-      <select id="peerScope" title="restricted: only the agents it spawns. member: acts like a user, in the groups it belongs to. admin: member, plus profile prompts. A Private group is reached by being added to it, never by scope.">
-        <option value="restricted">restricted (own agents)</option>
-        <option value="member">member (whole cockpit)</option>
-        <option value="admin">admin (+ profile prompts)</option>
-      </select>
-      <button type="submit">Invite agent</button>
-    </form>
-    <div id="peerInviteBox" hidden>
-      <div class="ib-head"><span id="peerInviteWho"></span><button type="button" id="peerInviteCopy">Copy</button></div>
-      <div class="ib-prompt" id="peerInvitePrompt"></div>
-    </div>
+    <div class="modal-body">
+      <section data-upane="people" role="tabpanel">
+        <p class="u-lede"><b>People</b> who sign in to <b>this instance</b> in a browser, with their own name and password. Another instance on this machine has its own accounts. The instance password is the <code>admin</code> account.</p>
+        <div id="inviteBox" hidden>
+          <div class="ib-head"><span id="inviteWho"></span><button type="button" id="inviteCopy">Copy</button></div>
+          <div class="ib-url" id="inviteUrl"></div>
+        </div>
+        <div class="u-section-title">Accounts</div>
+        <ul id="usersList"></ul>
+        <form id="usersAdd" class="u-form" autocomplete="off">
+          <div class="u-form-title">Invite a person</div>
+          <p class="u-form-hint">You get a one-time link, valid 48 hours. Send it to them: they choose their password on it.</p>
+          <label class="u-field"><span class="label">Their name</span>
+            <input id="userName" placeholder="e.g. ada" autocomplete="off" spellcheck="false"></label>
+          <div class="u-field"><span class="label">Role</span>
+            <div class="u-choices">
+              <label class="u-choice"><input type="radio" name="userRole" value="member" checked><div><b>Member</b><span>Uses the cockpit like you do: agents, groups, schedules. Cannot manage accounts.</span></div></label>
+              <label class="u-choice"><input type="radio" name="userRole" value="admin"><div><b>Admin</b><span>Everything a member does, plus accounts, invited agents and instance settings.</span></div></label>
+            </div>
+          </div>
+          <div class="u-form-foot"><button type="submit" class="primary">Create the invitation link</button></div>
+        </form>
+      </section>
+      <section data-upane="agents" role="tabpanel" hidden>
+        <p class="u-lede">An <b>agent</b> — a Claude Code session on another cockpit, yours or a teammate's — that you let work here. It has no password: you get a <b>prompt to paste</b> into that agent's session, and it connects by itself.</p>
+        <div id="peerInviteBox" hidden>
+          <div class="ib-head"><span id="peerInviteWho"></span><button type="button" id="peerInviteCopy">Copy</button></div>
+          <div class="ib-prompt" id="peerInvitePrompt"></div>
+        </div>
+        <div class="u-section-title">Invited agents</div>
+        <ul id="peersList"></ul>
+        <form id="peersAdd" class="u-form" autocomplete="off">
+          <div class="u-form-title">Invite an agent</div>
+          <p class="u-form-hint">Nothing is sent anywhere: you copy the prompt shown afterwards and paste it into the agent you are inviting.</p>
+          <label class="u-field"><span class="label">Agent name</span>
+            <input id="peerName" placeholder="e.g. brasdroit1" autocomplete="off" spellcheck="false"></label>
+          <label class="u-field"><span class="label">What should it do here? <span class="opt">(optional)</span></span>
+            <textarea id="peerBrief" rows="2" placeholder="e.g. review the PRs of the web team"></textarea></label>
+          <!-- restricted FIRST and checked, so the default is the narrow one:
+               handing over the whole cockpit is a choice you make, never one you
+               forget to unmake. -->
+          <div class="u-field"><span class="label">Access</span>
+            <div class="u-choices">
+              <label class="u-choice"><input type="radio" name="peerScope" value="restricted" checked><div><b>Restricted</b> <span>Only touches the agents it spawns here. The safe default.</span></div></label>
+              <label class="u-choice"><input type="radio" name="peerScope" value="member"><div><b>Member</b> <span>Acts like a user: sees and drives the agents of the groups it belongs to.</span></div></label>
+              <label class="u-choice"><input type="radio" name="peerScope" value="admin"><div><b>Admin</b> <span>A member that may also rewrite a profile's prompt.</span></div></label>
+            </div>
+          </div>
+          <div class="u-form-foot"><button type="submit" class="primary">Generate the prompt</button></div>
+          <p class="u-fine">No invited agent can manage accounts, invite other agents or change a profile's guardrails. None is a key to a Private group: it reaches one only once a member adds it (the group's gear ▸ members). You can change its access later — it keeps its key.</p>
+        </form>
+      </section>
+      <section data-upane="me" role="tabpanel" hidden>
+        <p class="u-lede">How <b>you</b> sign in to this cockpit: your passkeys, and — for an admin — whether two-factor is required for everyone.</p>
+        <div id="tfaBox">
+          <div class="tfa-head"><span>Two-factor sign-in: <b id="tfaState">…</b></span><button type="button" id="tfaToggle" hidden></button></div>
+          <p class="tfa-why" id="tfaWhy" hidden></p>
+          <ul id="tfaKeys"></ul>
+          <div class="tfa-row">
+            <button type="button" id="tfaAdd">Add a passkey on this device</button>
+            <button type="button" id="tfaOther">Add another device (code)</button>
+          </div>
+          <div id="tfaCode" hidden></div>
+          <div id="tfaErr"></div>
+        </div>
+        <p class="u-lede" id="tfaNone" hidden>Two-factor sign-in is not available here.</p>
+      </section>
     </div>
   </div>
 </div>
@@ -17731,11 +17795,13 @@
       /* offline or refused — handled just below */
     }
     if (!Array.isArray(list)) {
-      ul.innerHTML = '<li><span style="opacity:.6">couldn\'t load the accounts</span></li>';
+      ul.innerHTML = '<li class="u-empty">couldn\'t load the accounts</li>';
+      $("usersCount").textContent = "";
       return;
     }
+    $("usersCount").textContent = list.length ? String(list.length) : "";
     if (!list.length) {
-      ul.innerHTML = '<li><span style="opacity:.6">no accounts yet — only the instance password</span></li>';
+      ul.innerHTML = '<li class="u-empty">No account yet — only the instance password. Invite someone below.</li>';
       return;
     }
     for (const u of list) {
@@ -17746,18 +17812,26 @@
       who.textContent = u.name;
       const sub = document.createElement("div");
       sub.className = "pmeta";
-      sub.textContent = u.role + (u.pending ? " · invitation pending" : "") + (u.passkeys ? " · " + u.passkeys + " passkey" + (u.passkeys > 1 ? "s" : "") : "");
-      meta.append(who, sub);
+      // The role is a chip beside the name; the line below says the state.
+      const role = document.createElement("span");
+      role.className = "u-role" + (u.role === "admin" ? " admin" : "");
+      role.textContent = u.role;
+      sub.textContent = [
+        u.pending ? "invitation not used yet" : "",
+        u.passkeys ? u.passkeys + " passkey" + (u.passkeys > 1 ? "s" : "") : "",
+        u.name === me?.name ? "you" : "",
+      ].filter(Boolean).join(" · ");
+      meta.append(who, role, sub);
       const btns = document.createElement("div");
       const flip = document.createElement("button");
-      flip.textContent = u.role === "admin" ? "make member" : "make admin";
+      flip.textContent = u.role === "admin" ? "Make member" : "Make admin";
       flip.addEventListener("click", async () => {
         const r = await adminWrite("/users/role", "POST", { name: u.name, role: u.role === "admin" ? "member" : "admin" });
         if (r?.pending) alert("Asked. A second admin must approve it from their Security panel (shield icon).");
         renderUsers();
       });
       const del = document.createElement("button");
-      del.textContent = "delete"; del.style.color = "#e26";
+      del.textContent = "Delete"; del.className = "danger";
       del.addEventListener("click", async () => {
         if (!confirm("Remove " + u.name + "?\n\nTheir open sessions stop working immediately.")) return;
         await adminWrite("/users?name=" + encodeURIComponent(u.name), "DELETE", {});
@@ -17775,7 +17849,7 @@
       // `stepUpIfTwoFactor`. Asking for one that cannot exist is how this whole
       // panel became unusable on an instance that never turned two-factor on.
       const reset = document.createElement("button");
-      reset.textContent = tfaEnabled ? "recover access…" : "reset password…";
+      reset.textContent = tfaEnabled ? "Recover access…" : "Reset password…";
       reset.title = tfaEnabled ? "Lost password, lost passkey, or lost everything" : "Hand them a link on which they choose a new password";
       const levels = document.createElement("div");
       levels.className = "u-recover";
@@ -17803,7 +17877,7 @@
       }
       reset.addEventListener("click", () => { levels.hidden = !levels.hidden; });
       const code = document.createElement("button");
-      code.textContent = "device code";
+      code.textContent = "Device code";
       code.title = "A 10-minute code that lets them register a passkey on a device";
       code.addEventListener("click", async () => {
         const r = await tfaPost("/2fa/enroll-code", { user: u.name }, true);
@@ -17923,6 +17997,7 @@
     let st = null;
     try { const r = await fetch("/2fa"); if (r.ok) st = await r.json(); } catch {}
     $("tfaBox").hidden = !st;
+    $("tfaNone").hidden = !!st;
     if (!st) return;
     $("tfaState").textContent = st.enabled ? "on" : "off";
     tfaEnabled = !!st.enabled;
@@ -17931,14 +18006,15 @@
     t.hidden = !admin || !st.named;
     t.textContent = st.enabled ? "Turn off" : "Turn on";
     t.disabled = !st.enabled && !!st.canEnable;
-    $("tfaWhy").hidden = st.enabled || !st.canEnable || !admin;
+    // Unnamed (the instance password): the list below already says why, once.
+    $("tfaWhy").hidden = st.enabled || !st.canEnable || !admin || !st.named;
     $("tfaWhy").textContent = st.canEnable || "";
     const ul = $("tfaKeys");
     ul.innerHTML = "";
     if (!st.named) {
-      ul.innerHTML = '<li><span style="opacity:.6">the instance password cannot hold a passkey — sign in with your own named account</span></li>';
+      ul.innerHTML = '<li class="u-empty">You are signed in with the instance password, which cannot hold a passkey. Sign in with your own named account to use two-factor.</li>';
     } else if (!st.passkeys.length) {
-      ul.innerHTML = '<li><span style="opacity:.6">no passkey yet</span></li>';
+      ul.innerHTML = '<li class="u-empty">No passkey yet.</li>';
     }
     for (const k of st.passkeys) {
       const li = document.createElement("li");
@@ -18181,11 +18257,27 @@
   $("reportsClose").addEventListener("click", () => { $("reportsOverlay").hidden = true; });
   $("reportsOverlay").addEventListener("click", (e) => { if (e.target === $("reportsOverlay")) $("reportsOverlay").hidden = true; });
 
+  /** People / Invited agents / My sign-in: one pane at a time, so a person
+   *  and an agent are never created from look-alike forms side by side. */
+  function showUsersTab(name) {
+    for (const b of document.querySelectorAll("#usersTabs [data-utab]")) b.setAttribute("aria-selected", String(b.dataset.utab === name));
+    for (const pane of document.querySelectorAll("#usersOverlay [data-upane]")) pane.hidden = pane.dataset.upane !== name;
+  }
+  $("usersTabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-utab]");
+    if (b && !b.hidden) showUsersTab(b.dataset.utab);
+  });
   $("usersBtn").addEventListener("click", async () => {
     $("inviteBox").hidden = true;
     $("peerInviteBox").hidden = true;
     const admin = me?.role === "admin";
-    $("usersAdmin").hidden = !admin;
+    // A member manages only their own sign-in: the other two tabs are an
+    // admin's, and the server refuses them anyway.
+    $("utabPeople").hidden = !admin;
+    $("utabAgents").hidden = !admin;
+    $("usersTabs").hidden = !admin;
+    $("usersTitle").textContent = admin ? "Users & access" : "My sign-in";
+    showUsersTab(admin ? "people" : "me");
     await renderTfa();
     if (admin) {
       await renderUsers();
@@ -18199,7 +18291,7 @@
     e.preventDefault();
     const name = $("userName").value.trim();
     if (!name) return;
-    const out = await adminWrite("/users", "POST", { name, role: $("userRole").value });
+    const out = await adminWrite("/users", "POST", { name, role: document.querySelector('input[name="userRole"]:checked')?.value || "member" });
     if (!out) return;
     // The link is the ONLY way in, and it is shown once. It stays on screen
     // until the panel is reopened rather than flashing past in a toast.
@@ -18214,8 +18306,9 @@
     ul.innerHTML = "";
     let list = null;
     try { const r = await fetch("/peers"); if (r.ok) list = await r.json(); } catch {}
-    if (!Array.isArray(list)) { ul.innerHTML = '<li><span style="opacity:.6">couldn\'t load the invited agents</span></li>'; return; }
-    if (!list.length) { ul.innerHTML = '<li><span style="opacity:.6">no agents invited yet</span></li>'; return; }
+    if (!Array.isArray(list)) { ul.innerHTML = '<li class="u-empty">couldn\'t load the invited agents</li>'; $("peersCount").textContent = ""; return; }
+    $("peersCount").textContent = list.length ? String(list.length) : "";
+    if (!list.length) { ul.innerHTML = '<li class="u-empty">No agent invited yet.</li>'; return; }
     for (const p of list) {
       const li = document.createElement("li");
       const meta = document.createElement("div");
@@ -18226,7 +18319,7 @@
       // wider than it is.
       const SCOPES = ["restricted", "member", "admin"];
       const current = SCOPES.includes(p.scope) ? p.scope : "restricted";
-      sub.textContent = [p.note, p.pending ? "not enrolled yet" : ""].filter(Boolean).join(" · ");
+      sub.textContent = [p.note, p.pending ? "prompt not pasted yet" : ""].filter(Boolean).join(" · ") || "connected";
       meta.append(who, sub);
       // The access is changed in place: the agent keeps its key, so nothing has
       // to be pasted again on its side.
@@ -18252,7 +18345,7 @@
         renderPeers();
       });
       const del = document.createElement("button");
-      del.textContent = "revoke"; del.style.color = "#e26";
+      del.textContent = "Revoke"; del.className = "danger";
       del.addEventListener("click", async () => {
         if (!confirm("Revoke " + p.name + "?\n\nIts key stops working immediately and its live link is cut. The agents it spawned here stay for you to keep or stop.")) return;
         await fetch("/peers?name=" + encodeURIComponent(p.name), { method: "DELETE" });
@@ -18290,7 +18383,7 @@
     if (!name) return;
     const r = await fetch("/peers", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, brief: $("peerBrief").value, scope: $("peerScope").value }),
+      body: JSON.stringify({ name, brief: $("peerBrief").value, scope: document.querySelector('input[name="peerScope"]:checked')?.value || "restricted" }),
     });
     const out = await r.json().catch(() => ({}));
     if (!r.ok) { alert(out.error || "failed"); return; }
