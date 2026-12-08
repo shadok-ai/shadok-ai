@@ -38,12 +38,10 @@ export interface FilesCaller {
  *   the token, never from the frame) — ownership alone, whatever the scope,
  *   exactly what lets a restricted peer resume, stop or diff its own agents.
  *   A MEMBER (or admin) peer also reaches every agent of a group it was added
- *   to (`mayAct`), as a person member reads their history in the cockpit: an
- *   operator added such a peer to a group precisely so it could follow the
- *   work there, and found it could read nothing. EXCEPT in an external group
- *   (`target.external`): those are strangers' conversations, and a test bench
- *   reading real patients' conversations is what the creator rule exists to
- *   prevent — there, the creator only;
+ *   to (`mayAct`), EXACTLY as a person added to that group does — external
+ *   groups and their door conversations included. The operator settled it:
+ *   an invited agent behaves like an invited user. Adding one to a group is
+ *   the grant; a `restricted` peer is no member, and stays creator-only;
  * - an AGENT: it is the agent's parent (`parent`, validated at spawn) AND the
  *   group boundary lets it act on it — a parent link is a label a person can
  *   re-point, never a key into another group;
@@ -59,9 +57,6 @@ export function filesAccessVerdict(
         sessionId: string;
         parent?: string | null;
         createdByPeer?: string;
-        /** It lives in an external group (a stranger's conversation, or one an
-         *  agent was spawned into). */
-        external?: boolean;
       }
     | null
     | undefined,
@@ -71,15 +66,13 @@ export function filesAccessVerdict(
   if (!target) return { ok: false, status: 404, error: "no such agent" };
   if (caller.peer) {
     if (target.createdByPeer === caller.peer) return { ok: true };
-    if (caller.peerMember && !target.external && mayAct) return { ok: true };
+    if (caller.peerMember && mayAct) return { ok: true };
     return {
       ok: false,
       status: 403,
-      error: target.external
-        ? "in an external group, only the instance that created this agent may read its transcript and files"
-        : caller.peerMember
-          ? "not an agent of a group this instance is a member of"
-          : "only the instance that created this agent may read its transcript and files",
+      error: caller.peerMember
+        ? "not an agent of a group this instance is a member of"
+        : "only the instance that created this agent may read its transcript and files",
     };
   }
   if (caller.agent) {
