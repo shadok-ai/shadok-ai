@@ -23,19 +23,16 @@ test("a restricted peer reaches only the agents it created — whatever it could
   assert.equal(!other.ok && other.status, 403);
 });
 
-test("a member peer reads the agents of a group it belongs to, never a stranger's conversation", () => {
+test("a member peer reads every agent of a group it belongs to, exactly like a person member", () => {
   const groupAgent = { sessionId: "g1" };
-  // Added to the group by name, like a person: it reads what a member reads.
+  // Added to the group by name, like a person: it reads what a member reads —
+  // a door's conversation in an external group included, which a person
+  // member of that group reads in the cockpit too.
   assert.deepEqual(filesAccessVerdict(groupAgent, { peer: "partner", peerMember: true }, true), { ok: true });
   // ...within the group boundary only.
-  assert.equal(filesAccessVerdict(groupAgent, { peer: "partner", peerMember: true }, false).ok, false);
-  // An external group's conversation is the creator's alone, member or not:
-  // a bench reading real patients' conversations is what the rule prevents.
-  const patient = { sessionId: "x1", external: true };
-  const refused = filesAccessVerdict(patient, { peer: "partner", peerMember: true }, true);
-  assert.equal(refused.ok, false);
-  assert.match(!refused.ok ? refused.error : "", /external group/);
-  assert.deepEqual(filesAccessVerdict({ ...patient, createdByPeer: "partner" }, { peer: "partner", peerMember: true }, true), { ok: true }, "its own test agent there, still");
+  const out = filesAccessVerdict(groupAgent, { peer: "partner", peerMember: true }, false);
+  assert.equal(out.ok, false);
+  assert.match(!out.ok ? out.error : "", /not an agent of a group/);
 });
 
 test("an agent reaches its own children, and only inside the group boundary", () => {
@@ -170,7 +167,7 @@ test("the server says whether the peer is a member and whether the agent is a st
   // From the token's scope, never from the request.
   assert.match(fn, /peerMember: scope === "member" \|\| scope === "admin"/);
   assert.match(fn, /const scope = peer \? peerScopeFor\(req\) : null;/);
-  // External by the group's nature OR by the channel's own conversation box.
-  assert.match(fn, /nature === "external" \|\| !!guestConversationOf\(ch, loadTgOwner\(\)\)/);
+  // The same group rule as a person: nothing external-specific on top.
+  assert.doesNotMatch(fn, /external/);
   assert.match(fn, /mayActFor\(req, ch\.sessionId\)/);
 });
