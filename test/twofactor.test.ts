@@ -262,5 +262,5 @@ test("the users panel asks for a passkey only while two-factor is on", () => {
   // The three levels are about a factor that is not on: with it off the row
   // offers the one that means something, and says so.
   assert.match(html, /const LEVELS = tfaEnabled/);
-  assert.match(html, /"reset password…"/);
+  assert.match(html, /"Reset password…"/);
 });
