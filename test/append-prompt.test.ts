@@ -37,5 +37,5 @@ test("a value that itself looks like a flag stays a value", () => {
 
 test("makePilot spawns with the merged args", () => {
   const src = fs.readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
-  assert.match(src, /const fullArgs = mergeAppendedPrompts\(\[/);
+  assert.match(src, /const mergedArgs = mergeAppendedPrompts\(\[/);
 });

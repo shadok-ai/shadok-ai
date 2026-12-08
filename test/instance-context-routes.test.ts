@@ -57,14 +57,14 @@ test("draft answers only once the hidden prompt was delivered (or says why not)"
 test("the instance context rides the ONE merged --append-system-prompt (#433)", () => {
   // Claude Code keeps only the last --append-system-prompt: a second flag outside
   // the merge would swallow the role and the pilot prompt.
-  const i = SRC.indexOf("const fullArgs = mergeAppendedPrompts([");
+  const i = SRC.indexOf("const mergedArgs = mergeAppendedPrompts([");
   assert.ok(i > 0, "makePilot merges its appended prompts");
   const block = SRC.slice(i, SRC.indexOf("]);", i));
   assert.match(block, /instanceContextArgs\(instanceContextForCwd\(/);
 });
 
 test("the instance context is sent BEFORE the role in the merged prompt", () => {
-  const i = SRC.indexOf("const fullArgs = mergeAppendedPrompts([");
+  const i = SRC.indexOf("const mergedArgs = mergeAppendedPrompts([");
   const block = SRC.slice(i, SRC.indexOf("]);", i));
   const ctx = block.indexOf("instanceContextArgs(");
   const role = block.indexOf("profileArgs(");

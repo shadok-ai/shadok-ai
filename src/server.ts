@@ -65,6 +65,7 @@ import { ensureClaudeHome, ensureProjectTrusted,
   type ClaudeSettings,
 } from "./claude-home.js";
 import { mergeAppendedPrompts } from "./prompt-args.js";
+import { appendedPromptOf, claudeSupportsSnapshotFlag, readRecordedPrompt, snapshotArgs } from "./prompt-snapshot.js";
 import { authStatus, cancelLogin, invalidateAuthStatus, startLogin, submitLoginCode } from "./claude-auth.js";
 import { instanceContextArgs, normalizeInstanceContext, firstWriteVerdict, INSTANCE_CONTEXT_MAX } from "./instance-context.js";
 import { connectVerdict, connectedState, type ConnectFacts } from "./connect-gate.js";
@@ -12072,7 +12073,7 @@ function makePilot(
   });
   // ONE --append-system-prompt: Claude Code keeps only the last of several
   // (src/prompt-args.ts), which silently dropped the role and the pilot prompt.
-  const fullArgs = mergeAppendedPrompts([
+  const mergedArgs = mergeAppendedPrompts([
     ...args,
     // A flag+value pair placed early: `--add-dir` is variadic, so it must be
     // followed by another flag, never by a bare word it would swallow.
@@ -12092,6 +12093,26 @@ function makePilot(
     ...(sp ? ["--append-system-prompt", sp] : []),
     ...(lr ? ["--append-system-prompt", lr] : []),
   ]);
+  // A resume sends the prompt Claude Code RECORDED in the transcript, not the
+  // one on this command line — so a changed role, instance context or pilot
+  // prompt never reached a restarted agent. When the record no longer holds our
+  // text, ask for a fresh render. See src/prompt-snapshot.ts.
+  const claudePath = claudeCommand();
+  const resuming = args.includes("--resume");
+  const snapArgs = resuming
+    ? snapshotArgs({
+        resuming,
+        appended: appendedPromptOf(mergedArgs),
+        recorded: readRecordedPrompt(sessionFilePath(cwd, id, agentStateHome(user ?? null))),
+      })
+    : [];
+  if (snapArgs.length && !claudeSupportsSnapshotFlag(claudePath)) {
+    console.warn(`[sk-${id}] system prompt changed since it was recorded, but this claude has no --system-prompt-snapshot: the agent keeps its old prompt until compaction`);
+    snapArgs.length = 0;
+  } else if (snapArgs.length) {
+    console.log(`[sk-${id}] system prompt changed since it was recorded: resuming with a fresh render`);
+  }
+  const fullArgs = [...mergedArgs, ...snapArgs];
   // NAMES only: the values are in `env`, and never travel to a client. Built
   // through the shared `buildPreprompt`, so this spawn snapshot is comparable
   // byte-for-byte with the one the staleness check recomputes later.
@@ -12100,8 +12121,8 @@ function makePilot(
   // differ exactly when the npm launcher is the fallback placeholder: spawning
   // by name would then run the 500-byte stub, which exits 1 on stderr and looks
   // like an agent that died for no reason. With nothing resolvable it falls
-  // back to the bare name, i.e. the historical behaviour.
-  const claudePath = claudeCommand();
+  // back to the bare name, i.e. the historical behaviour. (`claudePath` is
+  // resolved above, where the snapshot flag is checked against that binary.)
   // When we drop to an OS user, set its HOME too: setpriv changes the uid but not
   // $HOME, so without this the agent keeps the server's HOME=/root — un-traversable
   // (mode 700) — and never reaches its per-group ~/.claude (the skills
