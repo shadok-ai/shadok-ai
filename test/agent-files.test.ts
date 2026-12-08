@@ -16,13 +16,26 @@ import {
 
 const child = { sessionId: "c1", parent: "p1", createdByPeer: "bench" };
 
-test("a peer reaches only the agents it created — whatever it could otherwise see", () => {
+test("a restricted peer reaches only the agents it created — whatever it could otherwise see", () => {
   assert.deepEqual(filesAccessVerdict(child, { peer: "bench" }, false), { ok: true }, "ownership alone, like resume/stop/diff");
   const other = filesAccessVerdict(child, { peer: "elsewhere" }, true);
-  assert.equal(other.ok, false, "a member peer that can SEE the agent still cannot read it");
+  assert.equal(other.ok, false, "a restricted peer is no member, whatever mayAct says");
   assert.equal(!other.ok && other.status, 403);
-  // A real patient's conversation carries no peer: no peer reads it.
-  assert.equal(filesAccessVerdict({ sessionId: "g1" }, { peer: "bench" }, true).ok, false);
+});
+
+test("a member peer reads the agents of a group it belongs to, never a stranger's conversation", () => {
+  const groupAgent = { sessionId: "g1" };
+  // Added to the group by name, like a person: it reads what a member reads.
+  assert.deepEqual(filesAccessVerdict(groupAgent, { peer: "partner", peerMember: true }, true), { ok: true });
+  // ...within the group boundary only.
+  assert.equal(filesAccessVerdict(groupAgent, { peer: "partner", peerMember: true }, false).ok, false);
+  // An external group's conversation is the creator's alone, member or not:
+  // a bench reading real patients' conversations is what the rule prevents.
+  const patient = { sessionId: "x1", external: true };
+  const refused = filesAccessVerdict(patient, { peer: "partner", peerMember: true }, true);
+  assert.equal(refused.ok, false);
+  assert.match(!refused.ok ? refused.error : "", /external group/);
+  assert.deepEqual(filesAccessVerdict({ ...patient, createdByPeer: "partner" }, { peer: "partner", peerMember: true }, true), { ok: true }, "its own test agent there, still");
 });
 
 test("an agent reaches its own children, and only inside the group boundary", () => {
@@ -149,4 +162,15 @@ test("historyFromRaw is loadHistory's parser, byte for byte", async () => {
 
 test("a seed never keeps the archive's mode bits", () => {
   assert.match(tarExtractArgv(null, "/r", ".").argv.join(" "), /--no-same-owner --no-same-permissions/);
+});
+
+test("the server says whether the peer is a member and whether the agent is a stranger's", () => {
+  const SRC = fs.readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+  const fn = SRC.slice(SRC.indexOf("function creatorTarget("), SRC.indexOf("function streamChildOut("));
+  // From the token's scope, never from the request.
+  assert.match(fn, /peerMember: scope === "member" \|\| scope === "admin"/);
+  assert.match(fn, /const scope = peer \? peerScopeFor\(req\) : null;/);
+  // External by the group's nature OR by the channel's own conversation box.
+  assert.match(fn, /nature === "external" \|\| !!guestConversationOf\(ch, loadTgOwner\(\)\)/);
+  assert.match(fn, /mayActFor\(req, ch\.sessionId\)/);
 });
