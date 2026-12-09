@@ -67,3 +67,39 @@ export function samePrompt(a, b) {
   const n = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
   return n(a) !== "" && n(a) === n(b);
 }
+
+/**
+ * The address of a whole CONVERSATION — what the address bar shows while it is
+ * open, and what "Copy link" hands out. `{ sessionId, roomId }` → a path:
+ * `/a/<session>` for an agent, `/r/<room>` for a room, `/` for anything that is
+ * neither yet (an agent still in its creation box has no session). In the PATH
+ * like a message link's agent, so a pasted address opens the same conversation
+ * and the server can still name an agent in a link preview.
+ */
+export function conversationPath(conv) {
+  const room = String(conv?.roomId ?? "");
+  if (ROOM.test(room)) return `/r/${room.toLowerCase()}`;
+  const id = String(conv?.sessionId ?? "");
+  if (ID.test(id)) return `/a/${id.toLowerCase()}`;
+  return "/";
+}
+
+/** `base` is any URL of this cockpit; returns the shareable URL to a whole
+ *  conversation, or null when it has no address yet. */
+export function buildConversationLink(base, conv) {
+  const p = conversationPath(conv);
+  if (p === "/") return null;
+  const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/#?]+/i.exec(String(base ?? ""))?.[0] ?? "";
+  return origin + p;
+}
+
+/** A pathname → `{ agent }` / `{ room }`, or null for anything else (`/`
+ *  included). The reverse of `conversationPath`, for the browser's Back
+ *  button and for a pasted address. Never throws. */
+export function parseConversationPath(pathname) {
+  const m = /^\/([ar])\/([^/]+)\/?$/.exec(String(pathname ?? ""));
+  if (!m) return null;
+  if (m[1] === "a" && ID.test(m[2])) return { agent: m[2].toLowerCase() };
+  if (m[1] === "r" && ROOM.test(m[2])) return { room: m[2].toLowerCase() };
+  return null;
+}

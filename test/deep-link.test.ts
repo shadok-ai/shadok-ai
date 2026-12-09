@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 // @ts-ignore — plain ESM shared with the browser
-import { buildMessageLink, buildRoomMessageLink, parseMessageLink, samePrompt } from "../public/deep-link.js";
+import { buildConversationLink, buildMessageLink, buildRoomMessageLink, conversationPath, parseConversationPath, parseMessageLink, samePrompt } from "../public/deep-link.js";
 
 const S = "113f3745-0b5e-4c1a-9d2f-0123456789ab";
 const M = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -63,4 +63,29 @@ test("samePrompt: whitespace does not count, emptiness never matches", () => {
   assert.equal(samePrompt("hello\n world ", "hello world"), true);
   assert.equal(samePrompt("hello", "hello!"), false);
   assert.equal(samePrompt("", ""), false);
+});
+
+test("conversation address: an agent's and a room's path, `/` for neither", () => {
+  assert.equal(conversationPath({ sessionId: S.toUpperCase() }), `/a/${S}`);
+  assert.equal(conversationPath({ roomId: R }), `/r/${R}`);
+  // A room tab has no session; if both were ever set the room is what is open.
+  assert.equal(conversationPath({ sessionId: S, roomId: R }), `/r/${R}`);
+  // An agent still in its creation box has no address yet.
+  for (const c of [{}, { sessionId: null }, { sessionId: "abc" }, null, undefined])
+    assert.equal(conversationPath(c as any), "/", JSON.stringify(c));
+});
+
+test("conversation address: path → conversation round trip, anything else null", () => {
+  assert.deepEqual(parseConversationPath(conversationPath({ sessionId: S })), { agent: S });
+  assert.deepEqual(parseConversationPath(conversationPath({ roomId: R })), { room: R });
+  assert.deepEqual(parseConversationPath(`/a/${S}/`), { agent: S });
+  for (const p of ["/", "", `/a/${R}`, `/r/${S}`, `/a/${S}/x`, `/x/${S}`, "/a/", null, undefined])
+    assert.equal(parseConversationPath(p as any), null, String(p));
+});
+
+test("conversation link: absolute on this origin, whatever page it is built from", () => {
+  // Built while the page itself sits on another conversation's address.
+  assert.equal(buildConversationLink(`https://cockpit.example/a/${S}?x=1#msg=${M}`, { roomId: R }), `https://cockpit.example/r/${R}`);
+  assert.equal(buildConversationLink("http://localhost:3789", { sessionId: S }), `http://localhost:3789/a/${S}`);
+  assert.equal(buildConversationLink("http://localhost:3789/", {}), null);
 });

@@ -180,6 +180,20 @@ shows the SAME words (a prompt typed in the terminal view has no bubble and must
 not lend its id to the next one). Which user lines count is `classifyUserLine`
 (`src/prompt-kind.ts`), shared with `loadHistory` so the two cannot drift.
 
+A whole conversation has an address too, and the address bar shows it
+(`syncAddressBar`, `conversationPath` in `public/deep-link.js`): `/a/<session>`
+or `/r/<room>`. Both server routes answer with the page (or the login, which
+comes back to them), and the page's head script moves the id into the hash
+(`#agent=` / `#room=`) that every deep-link path already reads — so there is
+still ONE way a link is followed. A real switch by the person `pushState`s,
+everything else `replaceState`s; `popstate` opens the conversation the address
+names. Two traps: the address must not be rewritten while the hash still holds
+an unconsumed link (a restore activates tabs first and would erase where the
+link pointed — the follower re-syncs once done), and room tabs are not in the
+restore, so a room link waits for the first `/rooms` answer before calling the
+room missing. A message link pasted into a tab already on `/a/<id>` is a
+same-document jump that no load handles; the `hashchange` listener rewrites it.
+
 ## Where a session lives (`src/channels.ts`)
 
 `loadHistory` is keyed by the working directory — the transcript sits at

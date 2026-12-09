@@ -349,7 +349,7 @@ The full message + endpoint reference — every field, every refusal `code`, the
 - push (src/webpush.ts): `/push` (GET — public key + own devices), `/push/{subscribe,unsubscribe,test}` (POST, browser person only); `/manifest.webmanifest` (per-instance name); `/icons/*` is served BEFORE the gate
 - agents & roles: `/tweak/prepare`, `/profiles` (+ `/prompt`, `/secret`, `/restore`), `/secrets`, `/reload`, `/restart-all`, `/models`, `/backend`
 - accounts & 2FA: `/users`, `/users/role`, `/peers`, `/invite/:token`, `/me`, `/login*`, `/2fa*`
-- shared links (before the gate): `/a/:id` (an agent link — the cockpit when signed in, else the login page with its `og:*` preview, answered 200), `/share/card.png?a=<id>` (the preview PNG)
+- shared links (before the gate): `/a/:id` (an agent link — the cockpit when signed in, else the login page with its `og:*` preview, answered 200), `/r/:id` (a room link — the cockpit, else the plain login: no preview naming a room), `/share/card.png?a=<id>` (the preview PNG). The address bar shows the open conversation's link (`syncAddressBar`).
 - media & voice: `/paste`, `/media/:name`, `/files`, `/reports` (+ `/seen`, `/resolve`), `/download`, `/speech` (+ `/listen`)
 - webhooks: `/hooks/:id` (BEFORE the gate, token-authenticated), `/webhooks` (+ `/:id`, `/:id/rotate`) — writes by a browser person, or by an agent on itself
 - ops: `/version`, `/autoupdate`, `/permission-mode`, `/speech` (+ `/speech/listen`), `/ledger`, `/claude-update`, `/telegram`, `/whatsapp` (+ `/whatsapp/link`, `/whatsapp/guests`, `/whatsapp/allow`, `/whatsapp/refused`)

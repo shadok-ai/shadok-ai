@@ -2002,8 +2002,9 @@ ${mascotSvg(96)}<div class=brand>SHADOK-AI</div><h1>${heading}</h1><p class=sub>
 <script nonce="${NONCE_PLACEHOLDER}">
 const $ = (id) => document.getElementById(id);
 // Where to go once signed in: back to the shared agent link this page answered
-// for (\`/a/<id>\`, whose hash carries the message), else the cockpit.
-const home = () => (/^[/]a[/][0-9a-f-]{36}[/]?$/i.test(location.pathname) ? location.pathname : "/") + location.hash;
+// for (\`/a/<id>\`, whose hash carries the message, or a room's \`/r/<id>\`),
+// else the cockpit.
+const home = () => (/^[/](a[/][0-9a-f-]{36}|r[/]r_[0-9a-f]{16})[/]?$/i.test(location.pathname) ? location.pathname : "/") + location.hash;
 // Signing in on the page a link opened usually means the target IS the current
 // address, and assigning it is an in-page hash jump, not a load. Reload then.
 const goHome = () => {
@@ -2812,6 +2813,17 @@ app.get("/a/:id", (req, res) => {
   if (!SHARE_ID.test(id)) return res.redirect(302, "/");
   if (requestAuthed(req)) return sendIndex(res);
   return sendLogin(req, res, id);
+});
+
+// A link to one ROOM — the address bar shows it while the room is open. Same
+// page as `/` once signed in (the page moves the id into `#room=`); signed out,
+// the plain login, which comes back here. No preview naming the room: a room is
+// people talking, and its name is not something to show a preview bot.
+app.get("/r/:id", (req, res) => {
+  const id = String(req.params.id ?? "").toLowerCase();
+  if (!isRoomId(id)) return res.redirect(302, "/");
+  if (requestAuthed(req)) return sendIndex(res);
+  return sendLogin(req, res);
 });
 
 // The preview card itself. Public by design — a preview bot carries no

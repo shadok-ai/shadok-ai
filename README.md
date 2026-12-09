@@ -476,6 +476,13 @@ Enter to skip; you can add it later from the web UI).
   never a message. Older `#agent=<session>&msg=<id>` links still open. A message
   older than the history shown, or a conversation that was closed, says so
   instead of opening somewhere else.
+- **Link to an agent or a room** — the address bar follows the open
+  conversation: `…/a/<session>` for an agent, `…/r/<room>` for a room, `/` when
+  none is open. Copy it from the browser, or use **Copy link to this agent** /
+  **Copy link to this room** in the tab's ⋯ menu, and whoever opens it (after
+  the usual sign-in, and only if they have access to it) lands on that
+  conversation. Switching agents adds a history entry, so the browser's Back
+  and Forward buttons move between the conversations you opened.
 - **Who wrote each message** — every bubble opens with a round chip: the
   person's initials on their own colour (stable across devices, the palette the
   agent tabs use), the Shadok for the agent and for the cockpit's own messages.
