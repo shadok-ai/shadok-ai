@@ -3098,6 +3098,16 @@ signature HTML as Gmail stores it). The approval card shows and fingerprints
 `mailPlainBody`, which is what re-reading the Gmail draft yields, so an
 unchanged signed draft still sends at the first click.
 
+`--html` makes stdin an HTML body (`MailFields.html`), so a structured note
+keeps its bold, lists and tables; without it the body is plain text and any
+markup in it is shown as typed. The mail is multipart/alternative here too,
+and its text part is DERIVED from the HTML by `mailTextFromHtml` — not the
+reading-side `htmlToText`, because this text is what the approval card shows
+and fingerprints, i.e. what a person approves. So it keeps every piece of
+text, hidden or not, and writes a link's address next to its words: HTML is
+where a prompt-injected agent would hide what the card must show. Gmail strips
+scripts on display; the server does not sanitise the HTML further.
+
 `actionVerdict` refuses an action whose area was not granted, naming who can
 reconnect and tick it. Under `approve` nothing leaves the account from the
 agent's route: `runGoogleAction` returns a `pending` outcome and the route

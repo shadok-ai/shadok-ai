@@ -511,6 +511,18 @@ needs `gmail_read` (the signature is read from their settings); without it, or
 if they have no signature, the command says so. The cockpit can READ the
 signature, never change it.
 
+**Layout:** without `--html` the body is plain text, sent exactly as you
+wrote it — so never hard-wrap it: one paragraph is one line, and the reader's
+mail client wraps it to their screen. A line break you type is a line break
+they see: wrapped at ~70 characters, a paragraph arrives broken. Markdown is not
+rendered either: `**bold**` arrives as asterisks. For a structured note
+(bold, a list, a small table), add `--html` to `gmail draft` or `gmail send`
+and write the body as HTML on stdin — simple tags (`<p>`, `<b>`, `<ul><li>`,
+`<table>`, `<a href>`); styling, if any, as inline `style="…"`, which every
+mail client keeps. Scripts never run in a mail. A text version is made from your
+HTML and sent alongside it for clients that show only text; it is also what
+the approval card shows, with each link's address written out.
+
 `gmail draft` leaves a draft in their Gmail and sends nothing. `--update <draft id>`
 rewrites one made with `gmail draft` through this cockpit — never another
 draft of their mailbox, which is refused. Sheet cells are written as plain values: a cell starting

@@ -1038,7 +1038,7 @@ export async function runGoogleAction(deps: GoogleDeps, account: ConnectedAccoun
         }
       }
       if (args.signature === true) await addSignature(token, account, fields, f);
-      const summary = mailSummary(fields) + (replyTo ? (replyAll ? " (reply all)" : " (reply)") : "") + (fields.signature ? " (signed)" : "");
+      const summary = mailSummary(fields) + (replyTo ? (replyAll ? " (reply all)" : " (reply)") : "") + (fields.signature ? " (signed)" : "") + (fields.html !== undefined ? " (HTML)" : "");
       if (action === "gmail.draft") {
         const raw = rawMessage(buildMime(fields, attachments));
         const d = replace ? await updateGmailDraft(token, replace, raw, f, threadId) : await createGmailDraft(token, raw, f, threadId);
@@ -1054,7 +1054,7 @@ export async function runGoogleAction(deps: GoogleDeps, account: ConnectedAccoun
       if (typeof note !== "string") throw new GoogleInputError("The note above a forward must be text.");
       // Recipients (and a subject, when given) are checked like any email's;
       // the body is the forwarded message, built below.
-      const fields = mailFieldsVerdict({ ...args, subject: args.subject ?? "Fwd", body: "-" });
+      const fields = mailFieldsVerdict({ ...args, subject: args.subject ?? "Fwd", body: "-", html: undefined });
       const ownSubject = typeof args.subject === "string" && args.subject.trim() ? fields.subject : undefined;
       // Forwarding means READING the original — text and attachments.
       needReadGmail(account, "Forwarding a message", "write a new email instead");
@@ -1305,7 +1305,9 @@ async function deliverMail(
   const d = await createGmailDraft(token, raw, f, threadId);
   // The card shows, and fingerprints, the text part as built — signature
   // included — which is what re-reading the Gmail draft gives back.
-  const { signature: _sig, inReplyTo: _irt, references: _ref, ...shown } = fields;
+  // With an HTML body that text part is derived from it (`mailTextFromHtml`),
+  // link addresses written out, so the card hides nothing the HTML says.
+  const { signature: _sig, inReplyTo: _irt, references: _ref, html: _html, ...shown } = fields;
   const content: MailContent = { to: shown.to, cc: shown.cc, bcc: shown.bcc, subject: shown.subject, body: mailPlainBody(fields), attachments: attachments.map((a) => a.name) };
   const payload: MailPayload = { kind: "mail", from: account.label, ...content, gmailDraftId: d.id, fingerprint: mailFingerprint(content) };
   return { kind: "pending", action: "gmail.send", payload, summary, result: { to: fields.to, cc: fields.cc } };

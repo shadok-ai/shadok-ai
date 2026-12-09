@@ -51,8 +51,8 @@ const USAGE = `usage: google.mjs <command>
   gmail search    --account <id> [--query <gmail search>] [--max <n>] [--page <token>]
   gmail read      --account <id> (--id <message id> | --thread <thread id>)
   gmail attachment --account <id> --id <message id> (--index <n> | --name <file name>)
-  gmail draft     --account <id> --to <email>... [--cc <email>]... [--bcc <email>]... --subject <s> [--attach <abs path>]... [--update <draft id>] [--reply <message id> [--reply-all]] [--signature] --stdin
-  gmail send      --account <id> --to <email>... [--cc <email>]... [--bcc <email>]... --subject <s> [--attach <abs path>]... [--reply <message id> [--reply-all]] [--signature] --stdin
+  gmail draft     --account <id> --to <email>... [--cc <email>]... [--bcc <email>]... --subject <s> [--attach <abs path>]... [--update <draft id>] [--reply <message id> [--reply-all]] [--signature] [--html] --stdin
+  gmail send      --account <id> --to <email>... [--cc <email>]... [--bcc <email>]... --subject <s> [--attach <abs path>]... [--reply <message id> [--reply-all]] [--signature] [--html] --stdin
   gmail forward   --account <id> --id <message id> --to <email>... [--cc <email>]... [--bcc <email>]... [--subject <s>] [--signature] [--stdin]   (stdin: an optional note above the forwarded message)
   gmail labels    --account <id>
   gmail archive   --account <id> (--id <message id>... | --thread <thread id>)
@@ -116,7 +116,7 @@ async function accounts() {
 const FLAGS = {
   account: "one", from: "one", to: "dual", calendar: "one", max: "num", title: "one", start: "one", end: "one", tz: "one",
   attendee: "list", location: "one", color: "one", event: "one", id: "dual", range: "one", cc: "list", bcc: "list", subject: "one",
-  attach: "list", update: "one", reply: "one", signature: "flag", stdin: "flag", query: "one", page: "one", thread: "one", name: "one", format: "one",
+  attach: "list", update: "one", reply: "one", signature: "flag", html: "flag", stdin: "flag", query: "one", page: "one", thread: "one", name: "one", format: "one",
   path: "one", convert: "one", comment: "one", resolve: "flag", url: "one",
   "reply-all": "flag", index: "num", read: "flag", unread: "flag", off: "flag", add: "list", remove: "list",
   meet: "flag", repeat: "one", series: "flag", "add-attendee": "list", "remove-attendee": "list", "replace-attendees": "flag", response: "one",
@@ -562,6 +562,7 @@ async function run(group, verb, rest) {
     args = { id: o.id, ...(o.index !== undefined ? { index: o.index } : {}), ...(o.name ? { name: o.name } : {}) };
   } else if (action === "gmail.forward") {
     if (!o.id) die("gmail forward needs --id <message id> (see `gmail search`).");
+    if (o.html) die("gmail forward takes no --html: its note is plain text above the forwarded message.");
     args = { id: o.id, to: o.to ?? [], cc: o.cc ?? [], bcc: o.bcc ?? [], ...(o.subject ? { subject: o.subject } : {}), ...(text ? { body: text } : {}), ...(o.signature ? { signature: true } : {}) };
   } else if (action === "gmail.labels") args = {};
   else if (TRIAGE.includes(action)) {
@@ -586,7 +587,7 @@ async function run(group, verb, rest) {
   } else {
     if (!text || !text.trim()) die("The email body is empty.");
     if (o["reply-all"] && !o.reply) die("--reply-all goes with --reply <message id>.");
-    args = { to: o.to ?? [], cc: o.cc ?? [], bcc: o.bcc ?? [], subject: o.subject, body: text, ...(o.attach ? { attachments: o.attach } : {}), ...(o.update ? { update: o.update } : {}), ...(o.reply ? { replyTo: o.reply } : {}), ...(o["reply-all"] ? { replyAll: true } : {}), ...(o.signature ? { signature: true } : {}) };
+    args = { to: o.to ?? [], cc: o.cc ?? [], bcc: o.bcc ?? [], subject: o.subject, body: text, ...(o.attach ? { attachments: o.attach } : {}), ...(o.update ? { update: o.update } : {}), ...(o.reply ? { replyTo: o.reply } : {}), ...(o["reply-all"] ? { replyAll: true } : {}), ...(o.signature ? { signature: true } : {}), ...(o.html ? { html: true } : {}) };
   }
   print(action, await call("POST", "/google/actions", { account: o.account, action, args }));
 }
