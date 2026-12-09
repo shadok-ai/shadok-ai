@@ -3642,8 +3642,12 @@
   // A shared link to an agent is `/a/<id>#msg=<uuid>` — the id in the PATH so
   // the server can name the agent in the link preview. Every deep-link path of
   // this page reads the HASH (`#agent=<id>&msg=…`), so put it back there before
-  // anything parses it, and leave the address bar on `/`.
+  // anything parses it; once the link is followed, `syncAddressBar` puts the
+  // open conversation's own address back.
+  // A room's address is `/r/<room id>`, moved to `#room=` the same way.
   (function () {
+    var r = /^\/r\/(r_[0-9a-f]{16})\/?$/i.exec(location.pathname);
+    if (r) return history.replaceState(history.state, "", "/#room=" + r[1].toLowerCase());
     var m = /^\/a\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(location.pathname);
     if (!m) return;
     var msg = /(?:^#|&)msg=([0-9a-f-]{36})(?:&|$)/i.exec(location.hash);
@@ -5102,8 +5106,11 @@
   import { connectCardPlan, sameConnectTarget } from "/connect-card.js?v=__ASSET_V__";
   window.connectCardPlan = connectCardPlan;
   window.sameConnectTarget = sameConnectTarget;
-  import { buildMessageLink, buildRoomMessageLink, parseMessageLink, samePrompt } from "/deep-link.js?v=__ASSET_V__";
+  import { buildMessageLink, buildRoomMessageLink, parseMessageLink, samePrompt, conversationPath, buildConversationLink, parseConversationPath } from "/deep-link.js?v=__ASSET_V__";
   window.buildMessageLink = buildMessageLink;
+  window.conversationPath = conversationPath;
+  window.buildConversationLink = buildConversationLink;
+  window.parseConversationPath = parseConversationPath;
   window.buildRoomMessageLink = buildRoomMessageLink;
   window.parseMessageLink = parseMessageLink;
   window.samePrompt = samePrompt;
@@ -5470,6 +5477,11 @@
     buildRoomMessageLink: () => null,
     parseMessageLink: () => null,
     samePrompt: () => false,
+    // No module → the address bar is left alone (null = "don't know"), and it is
+    // brought in line on `shadok-bridge-ready`; no "Copy link" either.
+    conversationPath: () => null,
+    buildConversationLink: () => null,
+    parseConversationPath: () => null,
     // The rail must paint even before the module lands: a plain folder icon, the
     // saved view if it still names a group, and the mood logic as in the module.
     randomGroupIcon: () => "📁",
@@ -6776,6 +6788,7 @@
     // Token + notional-cost stats over rolling windows, plus up-since / last respawn.
     if (live) look.push({ icon: "stats", label: "Stats", run: () => openStatsPanel(tab) });
     look.push({ icon: "context", label: "Context sent", run: () => showPreprompt(tab) });
+    if (live) session.push({ icon: "link", label: "Copy link to this agent", run: () => copyConversationLink(tab) });
     session.push({ icon: "rename", label: "Rename", run: () => startRename(tab) });
     session.push({ icon: "reload", label: "Reload agent", run: () => reloadTab(tab) });
     // The main channel is the environment's home base — it can't be closed.
@@ -8685,13 +8698,16 @@
     setTimeout(syncLoop, firstAgentPending ? SYNC_STARTING_MS : SYNC_IDLE_MS);
   }
 
-  function activate(tab) {
+  function activate(tab, opts = {}) {
     const prev = active;
     if (active && active !== tab) {
       active.draft = promptInput.value;
       persistDraft(active);
     }
     active = tab;
+    // First, before anything below can repaint the chrome (which re-syncs the
+    // address by replacing it): a real switch must PUSH, or Back has nowhere to go.
+    syncAddressBar(!!prev && prev !== tab && !restoring && !opts.fromHistory);
     // A dictation belongs to the agent it was started in.
     if (prev && prev !== tab) stopLiveDictation(true);
     refreshListen(tab);
@@ -9304,6 +9320,9 @@
   addEventListener("resize", () => { if (!isMobileWidth()) closePicker(); });
 
   function refreshChrome() {
+    // The address follows the open conversation: covers what `activate` does not
+    // see — the last tab closed (back to `/`), a new agent's session id landing.
+    syncAddressBar(false);
     rebuildChanSelect();   // keeps the mobile selector in step (list + active)
     const t = active;
     // The guided tour's set: a real agent on screen strikes it; with none, the
@@ -9537,6 +9556,14 @@
   // The relative time ages on its own: refresh every tab periodically.
   setInterval(() => { for (const t of tabs) renderLastAt(t); }, 30000);
 
+  /** The ⋯ menu's "Copy link": the conversation's own address, the one the
+   *  address bar shows while it is open. Says what happened — the menu has
+   *  already closed, so there is no button left to repaint. */
+  async function copyConversationLink(tab) {
+    const url = window.buildConversationLink(location.origin, { sessionId: tab.sessionId, roomId: tab.roomId });
+    const ok = !!url && (await copyText(url));
+    deepLinkNote(ok ? "Link copied — it opens this conversation for anyone with access to it." : "Could not copy the link.");
+  }
   /**
    * Copy a text, with a fallback. `navigator.clipboard` exists ONLY in a secure
    * context: served over http on a LAN IP — the case of a phone on the network —
@@ -9614,7 +9641,7 @@
     paintMsgTool(b, "link", tip);
     b.addEventListener("click", async (e) => {
       e.stopPropagation();
-      const base = location.origin + location.pathname;
+      const base = location.origin + "/";
       const url = tab.roomId
         ? window.buildRoomMessageLink(base, tab.roomId, ids[0])
         : window.buildMessageLink(base, tab.sessionId, ids[0]);
@@ -9643,6 +9670,13 @@
   // ── Opening a link to a message (#agent=<session>&msg=<uuid>) ─────────────
   let pendingDeepLink = null; // { tab, msg, until }
   let deepLinkTimer = null;
+  // Room tabs are not part of the restore: they arrive with the first /rooms
+  // answer, a moment later. A link to a room opened before that must wait for
+  // it rather than report the room missing — but not forever, if /rooms never
+  // answers.
+  let roomsSynced = false;
+  const roomsWaitUntil = Date.now() + 15000;
+  const roomsPending = () => !roomsSynced && Date.now() < roomsWaitUntil;
   function deepLinkNote(text) {
     let el = document.getElementById("deepLinkNote");
     if (!el) {
@@ -9665,6 +9699,28 @@
   }
   function clearDeepLinkHash() {
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    syncAddressBar(false);
+  }
+  /**
+   * The address bar names the open conversation (`/a/<session>`, `/r/<room>`,
+   * `/` when none), so copying it from the browser copies a link to exactly
+   * that agent. `push` adds a history entry — a real switch by the person, so
+   * Back returns to the previous agent; everything else (restore, a deep link,
+   * a Back itself) only replaces the current one.
+   *
+   * Left alone while the hash still holds a deep link nobody has consumed yet:
+   * a restore activates tabs before `followAgentHash`/`followDeepLink` may run,
+   * and rewriting the address then would throw away where the link pointed.
+   * Their `clearDeepLinkHash` calls back here once they are done.
+   */
+  function syncAddressBar(push) {
+    if (/(?:^#|&)(?:agent|room|msg)=/i.test(location.hash)) return;
+    const path = window.conversationPath(active ? { sessionId: active.sessionId, roomId: active.roomId } : null);
+    if (!path) return; // module not loaded yet: `shadok-bridge-ready` comes back here
+    if (location.pathname === path && !location.hash) return;
+    const url = path + location.search;
+    if (push) history.pushState(null, "", url);
+    else history.replaceState(null, "", url);
   }
   /** Read the hash and go there; called at boot, on hashchange, and whenever a
    *  bubble or history may have brought the message in. */
@@ -9673,7 +9729,7 @@
     if (!pendingDeepLink) {
       const link = window.parseMessageLink(location.hash);
       if (!link) return;
-      if (restoring) { deepLinkTimer = setTimeout(followDeepLink, 200); return; }
+      if (restoring || (link.room && roomsPending())) { deepLinkTimer = setTimeout(followDeepLink, 200); return; }
       const tab = link.room
         ? tabs.find((t) => t.roomId === link.room)
         : tabs.find((t) => t.sessionId === link.agent);
@@ -9709,16 +9765,37 @@
   /** `#agent=<id>` with no message — what a push notification opens: just show
    *  that agent. True when the hash was this shape (handled or not). */
   function followAgentHash() {
-    const m = /^#agent=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(location.hash);
+    const m = /^#(agent|room)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|r_[0-9a-f]{16})$/i.exec(location.hash);
     if (!m) return false;
-    if (restoring) { setTimeout(followAgentHash, 200); return true; }
-    const tab = tabs.find((t) => t.sessionId === m[1].toLowerCase());
-    clearDeepLinkHash();
+    const isRoom = m[1].toLowerCase() === "room";
+    if (restoring || (isRoom && roomsPending())) { setTimeout(followAgentHash, 200); return true; }
+    const id = m[2].toLowerCase();
+    const tab = tabs.find((t) => (isRoom ? t.roomId === id : t.sessionId === id));
     if (tab && active !== tab) activate(tab);
+    clearDeepLinkHash();
+    if (!tab) deepLinkNote("This link points to a conversation that is not on this cockpit (closed, or another instance).");
     return true;
   }
-  window.addEventListener("hashchange", () => { pendingDeepLink = null; if (!followAgentHash()) followDeepLink(); });
-  window.addEventListener("shadok-bridge-ready", () => { if (!pendingDeepLink) followDeepLink(); });
+  window.addEventListener("hashchange", () => {
+    pendingDeepLink = null;
+    // The address bar now sits on `/a/<id>`, so pasting that agent's message
+    // link (`/a/<id>#msg=…`) into the same tab is a same-document jump — no
+    // load, so the head script never moves the id into the hash. Do it here.
+    const at = window.parseConversationPath(location.pathname);
+    if (at?.agent && /^#msg=/i.test(location.hash))
+      history.replaceState(null, "", "/#agent=" + at.agent + "&" + location.hash.slice(1));
+    if (!followAgentHash()) followDeepLink();
+  });
+  window.addEventListener("shadok-bridge-ready", () => { if (!pendingDeepLink) followDeepLink(); syncAddressBar(false); });
+  // Back / Forward between conversations: open the one the address names. A
+  // conversation that is gone since leaves the address on the open one.
+  window.addEventListener("popstate", () => {
+    if (location.hash) return; // a hash navigation is `hashchange`'s
+    const at = window.parseConversationPath(location.pathname);
+    const tab = at && tabs.find((t) => (at.room ? t.roomId === at.room : t.sessionId === at.agent));
+    if (tab && tab !== active) activate(tab, { fromHistory: true });
+    else syncAddressBar(false);
+  });
 
   /** The author label of a prompt that came from elsewhere — the decision lives
    *  in /echo-author.js (pure, tested). Guarded on `window`: the ESM bridge runs
@@ -12845,6 +12922,7 @@
       list = await r.json();
     } catch { return; }
     if (!Array.isArray(list)) return;
+    roomsSynced = true;
     const seen = new Set();
     for (const r of list) {
       if (!r || dismissedRooms.has(r.id)) continue;
@@ -13058,7 +13136,10 @@
     }
     renderMenuGroups([
       speaks,
-      [{ icon: "rename", label: "Rename", run: () => startRename(tab) }],
+      [
+        { icon: "link", label: "Copy link to this room", run: () => copyConversationLink(tab) },
+        { icon: "rename", label: "Rename", run: () => startRename(tab) },
+      ],
       [{ icon: "close", label: "Close room", run: () => closeRoom(tab), danger: true }],
     ]);
     placeTabMenu(x, y);
