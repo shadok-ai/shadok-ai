@@ -698,3 +698,14 @@ test("drive share / unshare: the request, the waiting sentence, what done looks 
     assert.equal(r.out, "Access removed: Bob <bob@example.org>, anyone with the link.\n");
   });
 });
+
+test("gmail send --html: the HTML body still comes from stdin, flagged for the server; forward refuses it", async () => {
+  await withStub(200, { status: "sent" }, async (s) => {
+    const r = await run(["gmail", "send", "--account", "g1", "--to", "a@b.co", "--subject", "x", "--html", "--stdin"], s.port, "<p>Hi <b>Bob</b></p>");
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(s.seen.body.args, { to: ["a@b.co"], cc: [], bcc: [], subject: "x", body: "<p>Hi <b>Bob</b></p>", html: true });
+    const fwd = await run(["gmail", "forward", "--account", "g1", "--id", "m1", "--to", "a@b.co", "--html", "--stdin"], s.port, "<p>note</p>");
+    assert.notEqual(fwd.code, 0);
+    assert.match(fwd.err, /forward takes no --html/);
+  });
+});

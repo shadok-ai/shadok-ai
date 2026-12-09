@@ -207,7 +207,12 @@ export interface MailFields {
   cc: string[];
   bcc: string[];
   subject: string;
+  /** The text/plain body. With `html` it is DERIVED from it (`mailTextFromHtml`):
+   *  the fallback part, and what the approval card shows and fingerprints. */
   body: string;
+  /** An HTML body the agent wrote (`--html`). Sent as text + HTML
+   *  (multipart/alternative), so a client that shows only text still reads it. */
+  html?: string;
   /** A reply: the original's `Message-ID`, and the `References` chain it extends
    *  (`replyTarget`). Without both headers Gmail starts a new conversation, for
    *  the person AND for the recipient's client, whatever the threadId says. */
@@ -237,11 +242,59 @@ export function mailPlainBody(f: Pick<MailFields, "body" | "signature">): string
 
 const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** The text/html body when a signature is added: the agent's text escaped
- *  (never interpreted as markup), then the signature as Gmail renders it. */
-export function mailHtmlBody(f: Pick<MailFields, "body" | "signature">): string {
+/** The text/html part: the agent's HTML when it wrote some (`--html`), else
+ *  its text escaped (never interpreted as markup) — then the signature, if
+ *  any, as Gmail renders it. */
+export function mailHtmlBody(f: Pick<MailFields, "body" | "html" | "signature">): string {
+  const sig = f.signature?.html ? `<br>\r\n<div dir="ltr" class="gmail_signature">${f.signature.html}</div>\r\n` : "";
+  if (f.html !== undefined) {
+    // A whole document keeps its shape: the signature goes inside its body.
+    const end = f.html.search(/<\/body\s*>/i);
+    return end < 0 ? f.html + "\r\n" + sig : f.html.slice(0, end) + sig + f.html.slice(end);
+  }
   const body = escHtml(f.body).replace(/\r?\n/g, "<br>\r\n");
-  return `<div dir="ltr">${body}</div>\r\n<br>\r\n<div dir="ltr" class="gmail_signature">${f.signature?.html ?? ""}</div>\r\n`;
+  return `<div dir="ltr">${body}</div>\r\n${sig}`;
+}
+
+/**
+ * The text an agent's HTML email says, for its text/plain part and for the
+ * approval card. Unlike `htmlToText` (reading mail), this one is SHOWN to the
+ * person who approves: every piece of text is kept, hidden or not, and a
+ * link's address is written next to its words — a link whose words say one
+ * site and whose address is another is exactly what the card must not hide.
+ * Source line breaks are layout, not text, as a browser treats them.
+ */
+export function mailTextFromHtml(html: string): string {
+  const linked = (attrs: string, inner: string) => {
+    const href = decodeEntities(/\bhref\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs)?.slice(2).find((x) => x !== undefined) ?? "").trim();
+    const words = inner.replace(/<[^>]+>/g, "").trim();
+    const shown = href.replace(/^mailto:/i, "");
+    return !href || decodeEntities(words) === shown ? inner : `${inner} (${escHtml(href)})`;
+  };
+  const alt = (attrs: string) => {
+    const a = /\balt\s*=\s*("([^"]*)"|'([^']*)')/i.exec(attrs)?.slice(2).find((x) => x !== undefined)?.trim();
+    return a ? `[image: ${a}]` : "[image]";
+  };
+  return decodeEntities(
+    html
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<(style|script|head|title)\b[\s\S]*?<\/\1\s*>/gi, "")
+      .replace(/\s+/g, " ")
+      .replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_w, attrs: string, inner: string) => linked(attrs, inner))
+      .replace(/<img\b([^>]*)>/gi, (_w, attrs: string) => alt(attrs))
+      .replace(/<li\b[^>]*>/gi, "\n- ")
+      .replace(/<\/t[dh]\s*>\s*(?=<t[dh]\b)/gi, " | ")
+      .replace(/<\/tr\s*>\s*<tr\b[^>]*>/gi, "\n")
+      .replace(/<hr\b[^>]*>/gi, "\n----\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/?(p|div|tr|table|ul|ol|h[1-6]|blockquote|pre|section|header|footer)\b[^>]*>/gi, "\n")
+      .replace(/<[^>]+>/g, ""),
+  )
+    .split("\n")
+    .map((l) => l.replace(/[ \t]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export interface MailAttachment {
@@ -325,7 +378,7 @@ const strings = (v: unknown): string[] | null =>
  * raw MIME, so a subject or an address with a line break is refused here
  * rather than becoming a second header. Throws `GoogleInputError`.
  */
-export function mailFieldsVerdict(raw: { to?: unknown; cc?: unknown; bcc?: unknown; subject?: unknown; body?: unknown }, o: { recipientsLater?: boolean } = {}): MailFields {
+export function mailFieldsVerdict(raw: { to?: unknown; cc?: unknown; bcc?: unknown; subject?: unknown; body?: unknown; html?: unknown }, o: { recipientsLater?: boolean } = {}): MailFields {
   const to = strings(raw.to);
   const cc = strings(raw.cc);
   const bcc = strings(raw.bcc);
@@ -339,7 +392,13 @@ export function mailFieldsVerdict(raw: { to?: unknown; cc?: unknown; bcc?: unkno
   if ([...raw.subject].length > MAX_SUBJECT) throw new GoogleInputError(`The subject is longer than ${MAX_SUBJECT} characters.`);
   if (typeof raw.body !== "string" || !raw.body.trim()) throw new GoogleInputError("The email body is empty.");
   const fmt = (field: string, list: string[]) => addressList(field, list).map(formatDisplay);
-  return { to: fmt("To", to), cc: fmt("Cc", cc), bcc: fmt("Bcc", bcc), subject: raw.subject.trim(), body: raw.body };
+  const fields: MailFields = { to: fmt("To", to), cc: fmt("Cc", cc), bcc: fmt("Bcc", bcc), subject: raw.subject.trim(), body: raw.body };
+  if (raw.html === true) {
+    fields.html = raw.body;
+    fields.body = mailTextFromHtml(raw.body);
+    if (!fields.body) throw new GoogleInputError("The HTML body has no visible text.");
+  }
+  return fields;
 }
 
 /** The recipient count of finished fields: at least one, at most `MAX_RECIPIENTS`. */
@@ -397,12 +456,13 @@ export function buildMime(fields: MailFields, attachments: readonly MailAttachme
   }
   head.push("MIME-Version: 1.0");
   const b64part = (type: string, content: string) => [`Content-Type: ${type}; charset="UTF-8"`, "Content-Transfer-Encoding: base64", "", wrap76(Buffer.from(content, "utf8").toString("base64"))];
-  // With a signature the mail is text + HTML (multipart/alternative): the
-  // signature is HTML (links, images, layout) and only an HTML part keeps it.
+  // With a signature or an HTML body the mail is text + HTML
+  // (multipart/alternative): only an HTML part keeps a signature's links and
+  // images, or the agent's bold, lists and tables.
   // Never `${boundary}-alt`: the outer delimiter would then be a PREFIX of
   // the inner one, and a parser matching by prefix splits the wrong lines.
   const alt = `alt-${boundary}`;
-  const text = fields.signature?.html
+  const text = fields.signature?.html || fields.html !== undefined
     ? [`Content-Type: multipart/alternative; boundary="${alt}"`, "", `--${alt}`, ...b64part("text/plain", mailPlainBody(fields)), `--${alt}`, ...b64part("text/html", mailHtmlBody(fields)), `--${alt}--`]
     : b64part("text/plain", mailPlainBody(fields));
   if (!attachments.length) return [...head, ...text].join("\r\n") + "\r\n";
