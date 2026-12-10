@@ -9655,7 +9655,11 @@
       copy.replaceWith(row);
       row.append(b, copy);
     } else turn.appendChild(b);
-    // A link opened before this message arrived is waiting for it.
+    // A link opened before this message arrived is waiting for it. Not while a
+    // history replay is still being built: the replay ends by putting the
+    // reader back at the bottom, which would undo the jump made from inside
+    // it — the message flashed, off screen. The replay follows it itself.
+    if (tab.replaying) return;
     if (pendingDeepLink && pendingDeepLink.tab === tab && ids.includes(pendingDeepLink.msg)) followDeepLink();
   }
 
@@ -12104,6 +12108,8 @@
         t.drafts = new Map();
         t.draftEls = new Map();
         addTurn(t, "system", "", "— resumed session history —");
+        // Read by stampMsgIds: no link jump from inside the replay (below).
+        t.replaying = true;
         for (const h of msg.turns) {
           if (h.role === "bash") {
             addBashCard(t, h, h.at);
@@ -12137,12 +12143,15 @@
             if (h.afterInternal) b.parentElement.classList.add("after-gap");
           }
         }
+        t.replaying = false;
         // Restore the reader's place deterministically — never trust the
         // browser's implicit scroll anchoring for a full teardown.
         el._stickBottom = wasStick;
         el.scrollTop = wasStick
           ? el.scrollHeight
           : Math.max(0, el.scrollHeight - el.clientHeight - fromBottom);
+        // Only now, with the place restored, may a waiting link move it.
+        if (pendingDeepLink && pendingDeepLink.tab === t) followDeepLink();
         break;
       }
       case "starting":
