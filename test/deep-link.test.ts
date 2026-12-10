@@ -89,3 +89,20 @@ test("conversation link: absolute on this origin, whatever page it is built from
   assert.equal(buildConversationLink("http://localhost:3789", { sessionId: S }), `http://localhost:3789/a/${S}`);
   assert.equal(buildConversationLink("http://localhost:3789/", {}), null);
 });
+
+test("a link waiting for a replayed message is followed AFTER the replay restores the scroll", () => {
+  // The replay ends by putting the reader back at the bottom; a jump made from
+  // inside it (stampMsgIds → followDeepLink) was undone at once — the message
+  // flashed off screen, and "the link does not go to the message".
+  const html = fs.readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  const stamp = html.slice(html.indexOf("function stampMsgIds("), html.indexOf("function awaitPromptId("));
+  assert.match(stamp, /if \(tab\.replaying\) return;\s*if \(pendingDeepLink/, "no jump from inside a replay");
+  const hist = html.slice(html.indexOf('case "history": {'), html.indexOf('case "starting":'));
+  const on = hist.indexOf("t.replaying = true;");
+  const off = hist.indexOf("t.replaying = false;");
+  const restore = hist.indexOf("el.scrollTop = wasStick");
+  const follow = hist.indexOf("if (pendingDeepLink && pendingDeepLink.tab === t) followDeepLink();");
+  assert.ok(on > 0 && on < hist.indexOf("for (const h of msg.turns)"), "flag raised before the loop");
+  assert.ok(off > on && off < restore, "flag lowered before the restore");
+  assert.ok(follow > restore, "the waiting link is followed after the restore");
+});
