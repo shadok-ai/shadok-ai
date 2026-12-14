@@ -2578,15 +2578,48 @@
      rule on top follows the instruments' grammar (active tab edge, lit ⌨️): this
      panel is in the foreground. */
   #securityBtn, #reportsBtn { position: relative; }
-  /* Agent reports: a card per report, the open ones first. */
-  /* Doubled class: `.sec-events li` (same specificity, declared later) centres. */
-  .sec-events.rep-list li { flex-direction: column; align-items: stretch; gap: 4px; text-align: left; }
-  .sec-events.rep-list li.resolved { opacity: .6; }
-  .rep-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .rep-head .rep-title { flex: 1; min-width: 0; font-weight: 600; }
-  .rep-meta { color: var(--text-dim); font-size: 11px; }
-  .rep-body { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 0; max-height: 180px; overflow: auto; color: var(--text-dim); }
-  .rep-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  /* Agent reports: in the .ux family (tabs, lede, tokens) — a card
+     per report, the kind as a coloured chip, the body in the reading font and
+     folded past a few lines (a report is prose, not a log), small actions. */
+  .reports-panel { width: min(640px, 100%); height: min(80vh, 760px); }
+  .rep-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+  .rep-list > li {
+    position: relative; display: flex; flex-direction: column; gap: 8px;
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--bg-inset);
+  }
+  /* Unread: a lit edge, the instruments' grammar — not a whole green frame. */
+  .rep-list > li.unread { border-color: color-mix(in srgb, var(--amber) 55%, var(--line)); box-shadow: inset 3px 0 0 var(--amber); }
+  .rep-list > li.resolved { opacity: .7; }
+  .rep-list > li.rep-empty { color: var(--text-dim); font-size: 13px; border-style: dashed; background: none; text-align: center; padding: 18px 14px; }
+  .rep-head { display: flex; gap: 10px; align-items: flex-start; }
+  .rep-kind {
+    flex: none; display: inline-flex; align-items: center; gap: 4px; margin-top: 1px;
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+    padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-dim);
+  }
+  .rep-kind.k-blocked { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, transparent); background: color-mix(in srgb, var(--err) 10%, transparent); }
+  .rep-kind.k-access { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: var(--amber-soft); }
+  .rep-kind.k-bug { color: var(--phosphor); border-color: color-mix(in srgb, var(--phosphor) 45%, transparent); }
+  .rep-title { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; }
+  .rep-times { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 9px; background: var(--bg-raised); border: 1px solid var(--line); color: var(--text-dim); margin-left: 6px; vertical-align: 1px; }
+  .rep-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; color: var(--text-dim); }
+  .rep-meta .rep-agent { color: var(--text); font-weight: 500; }
+  .rep-meta .dot { opacity: .5; }
+  .rep-meta code { font-family: var(--mono); font-size: 11px; padding: 0 5px; border-radius: 4px; background: var(--bg-raised); border: 1px solid var(--line); color: var(--amber); }
+  .rep-body {
+    margin: 0; font-family: var(--sans); font-size: 13px; line-height: 1.5; color: var(--text-dim);
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .rep-body.folded { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .rep-more { align-self: flex-start; background: none; border: none; padding: 0; color: var(--amber); font-size: 12px; cursor: pointer; }
+  .rep-more:hover { text-decoration: underline; }
+  .rep-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--line); }
+  .rep-actions button {
+    background: var(--bg-raised); border: 1px solid var(--line); border-radius: 6px; color: inherit; cursor: pointer; font-size: 12px; padding: 4px 10px;
+  }
+  .rep-actions button:hover { border-color: var(--amber); color: var(--amber); }
+  .rep-actions button.primary { background: var(--amber); border-color: var(--amber); color: var(--on-accent); font-weight: 600; box-shadow: none; }
+  .rep-actions button.primary:hover { color: var(--on-accent); filter: brightness(1.08); }
   .sec-badge {
     position: absolute; top: -5px; right: -5px;
     min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
@@ -2715,11 +2748,28 @@
   .cron-days label:has(input:focus-visible) { outline: 2px solid var(--amber); outline-offset: 1px; }
   .sec-panel .field { margin: 8px 0; }
   .sec-panel textarea, .sec-panel input[type=text], .sec-panel input[type=password], .sec-panel input:not([type]) { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg-inset); color: inherit; font-family: inherit; }
-  #profilesList { list-style: none; padding: 0; margin: 0 0 8px; }
-  #profilesList li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; }
-  #profilesList li:nth-child(odd) { background: rgba(255,255,255,.04); }
-  #profilesList .pmeta { font-size: 12px; opacity: .7; }
-  #profilesList button { background: none; border: 1px solid rgba(255,255,255,.15); border-radius: 5px; color: inherit; cursor: pointer; font-size: 12px; padding: 2px 8px; }
+  /* Profiles: the .ux family. A row = name, access chip, model; small actions. */
+  .profiles-panel { width: min(640px, 100%); height: min(80vh, 760px); }
+  .profiles-panel .u-list { margin-bottom: 12px; }
+  .profiles-panel .p-name { font-weight: 600; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+  .profiles-panel .p-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-dim); margin-left: 6px; vertical-align: 1px; }
+  .profiles-panel .p-chip.locked { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: var(--amber-soft); }
+  .profiles-panel .p-chip.model { font-family: var(--mono); font-weight: 500; }
+  .profiles-panel .prof-new {
+    width: 100%; padding: 9px; border: 1px dashed var(--line); border-radius: 8px; background: none;
+    color: var(--text-dim); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .profiles-panel .prof-new:hover { border-color: var(--amber); color: var(--amber); }
+  .profiles-panel .field { margin: 0 0 14px; }
+  .profiles-panel .field > .label { display: block; margin-bottom: 4px; }
+  .profiles-panel .field > .label .check-hint { font-weight: 400; text-transform: none; letter-spacing: 0; }
+  .profiles-panel .prof-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 640px) { .profiles-panel .prof-row { grid-template-columns: 1fr; } }
+  .profiles-panel .field select { width: 100%; }
+  .profiles-panel textarea { resize: vertical; }
+  .profiles-panel #profDeny, .profiles-panel #profMcp { font-family: var(--mono); font-size: 12px; }
+  .profiles-panel .prof-secrets-ro { margin: 2px 0 6px; font-size: 12px; color: var(--text-dim); }
+  .profiles-panel #profToSecrets { display: inline-block; text-align: left; padding: 0; font-size: 12px; }
   #secretsPanel .sec-head, .sec-panel .sec-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
   #secretsPanel .sec-head button, .sec-panel .sec-head button { background: none; border: none; color: inherit; font-size: 16px; cursor: pointer; }
   .sec-panel .sec-note { font-size: 12px; opacity: .65; margin: 6px 0 12px; }
@@ -3062,61 +3112,64 @@
      labelled fields. Colours come from the theme tokens: the old rgba(white)
      fills turned the inputs grey on the light theme. */
   /* A fixed height: switching tabs must not make the panel jump under the cursor. */
+  /* The panel FAMILY (.ux): Users, Reports and Profiles share these rules —
+     tabs, lede, bordered list, small actions, form card. One set, not three
+     copies that drift. */
   .users-panel { width: min(620px, 100%); height: min(80vh, 760px); }
-  .users-panel .u-tabs { flex: 0 0 auto; display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
-  .users-panel .u-tabs button {
+  .ux .u-tabs { flex: 0 0 auto; display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .ux .u-tabs button {
     background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0;
     color: var(--text-dim); cursor: pointer; font: inherit; font-size: 13px; font-weight: 500;
     padding: 10px 10px 9px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;
   }
-  .users-panel .u-tabs button:hover { color: var(--text); }
-  .users-panel .u-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--amber); }
-  .users-panel .u-count { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 9px; background: var(--bg-inset); border: 1px solid var(--line); color: var(--text-dim); }
-  .users-panel .u-count:empty { display: none; }
-  .users-panel .u-lede { font-size: 13px; line-height: 1.5; color: var(--text-dim); margin: 0 0 14px; }
-  .users-panel .u-lede b { color: var(--text); font-weight: 600; }
-  .users-panel .u-section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); margin: 0 0 6px; }
-  #usersList, #peersList { list-style: none; padding: 0; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  #usersList li, #peersList li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; }
-  #usersList li + li, #peersList li + li { border-top: 1px solid var(--line); }
-  #usersList li.u-empty, #peersList li.u-empty { color: var(--text-dim); font-size: 13px; justify-content: flex-start; }
-  #usersList .pmeta, #peersList .pmeta { font-size: 12px; color: var(--text-dim); margin-top: 1px; }
-  .users-panel .u-role { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-dim); margin-left: 6px; vertical-align: 1px; }
-  .users-panel .u-role.admin { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
-  .users-panel .u-role.pending { border-style: dashed; }
-  #usersList .u-actions, #peersList .u-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: none; align-items: center; }
-  .users-panel .u-actions button, .users-panel .u-recover button, #tfaBox button, .users-panel .ib-head button {
+  .ux .u-tabs button:hover { color: var(--text); }
+  .ux .u-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--amber); }
+  .ux .u-count { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 9px; background: var(--bg-inset); border: 1px solid var(--line); color: var(--text-dim); }
+  .ux .u-count:empty { display: none; }
+  .ux .u-lede { font-size: 13px; line-height: 1.5; color: var(--text-dim); margin: 0 0 14px; }
+  .ux .u-lede b { color: var(--text); font-weight: 600; }
+  .ux .u-section-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); margin: 0 0 6px; }
+  .ux .u-list { list-style: none; padding: 0; margin: 0 0 18px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .ux .u-list > li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; }
+  .ux .u-list > li + li { border-top: 1px solid var(--line); }
+  .ux .u-list > li.u-empty { color: var(--text-dim); font-size: 13px; justify-content: flex-start; }
+  .ux .u-list .pmeta { font-size: 12px; color: var(--text-dim); margin-top: 1px; }
+  .ux .u-role { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--text-dim); margin-left: 6px; vertical-align: 1px; }
+  .ux .u-role.admin { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+  .ux .u-role.pending { border-style: dashed; }
+  .ux .u-list .u-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: none; align-items: center; }
+  .ux .u-actions button, .ux .u-recover button, #tfaBox button, .ux .ib-head button {
     background: var(--bg-raised); border: 1px solid var(--line); border-radius: 6px; color: inherit; cursor: pointer; font-size: 12px; padding: 3px 9px;
   }
-  .users-panel .u-actions button:hover, .users-panel .u-recover button:hover, #tfaBox button:hover, .users-panel .ib-head button:hover { border-color: var(--amber); color: var(--amber); }
-  .users-panel .u-actions button.danger { color: var(--err); }
-  .users-panel .u-actions button.danger:hover { border-color: var(--err); color: var(--err); }
-  .users-panel .u-actions select { font-size: 12px; padding: 3px 6px; }
+  .ux .u-actions button:hover, .ux .u-recover button:hover, #tfaBox button:hover, .ux .ib-head button:hover { border-color: var(--amber); color: var(--amber); }
+  .ux .u-actions button.danger { color: var(--err); }
+  .ux .u-actions button.danger:hover { border-color: var(--err); color: var(--err); }
+  .ux .u-actions select { font-size: 12px; padding: 3px 6px; }
   /* The creation form: a card with a title, labelled fields, one primary action. */
-  .users-panel .u-form { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--bg-inset); }
-  .users-panel .u-form-title { font-weight: 600; font-size: 14px; margin: 0 0 2px; }
-  .users-panel .u-form-hint { font-size: 12px; color: var(--text-dim); margin: 0 0 12px; line-height: 1.45; }
-  .users-panel .u-field { display: block; margin: 0 0 12px; }
-  .users-panel .u-field > .label { display: block; margin-bottom: 4px; }
-  .users-panel .u-field .opt { font-weight: 400; opacity: .8; }
-  .users-panel .u-form input:not([type=radio]), .users-panel .u-form textarea { background: var(--bg-raised); }
-  .users-panel .u-form textarea { resize: vertical; min-height: 54px; }
+  .ux .u-form { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--bg-inset); }
+  .ux .u-form-title { font-weight: 600; font-size: 14px; margin: 0 0 2px; }
+  .ux .u-form-hint { font-size: 12px; color: var(--text-dim); margin: 0 0 12px; line-height: 1.45; }
+  .ux .u-field { display: block; margin: 0 0 12px; }
+  .ux .u-field > .label { display: block; margin-bottom: 4px; }
+  .ux .u-field .opt { font-weight: 400; opacity: .8; }
+  .ux .u-form input:not([type=radio]), .ux .u-form textarea { background: var(--bg-raised); }
+  .ux .u-form textarea { resize: vertical; min-height: 54px; }
   /* Role / access as cards: the choice IS the explanation. */
-  .users-panel .u-choices { display: grid; gap: 6px; }
-  .users-panel .u-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-raised); cursor: pointer; }
-  .users-panel .u-choice input { margin: 3px 0 0; accent-color: var(--amber); flex: none; }
-  .users-panel .u-choice:has(input:checked) { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--bg-raised)); }
-  .users-panel .u-choice:has(input:focus-visible) { outline: 2px solid var(--amber); outline-offset: 1px; }
-  .users-panel .u-choice b { font-size: 13px; }
-  .users-panel .u-choice span { display: block; font-size: 12px; color: var(--text-dim); line-height: 1.4; margin-top: 1px; }
-  .users-panel .u-form-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 4px; }
-  .users-panel .u-form-foot button.primary { padding: 7px 14px; border-radius: 7px; cursor: pointer; }
-  .users-panel .u-fine { font-size: 11.5px; color: var(--text-dim); line-height: 1.45; margin: 10px 0 0; }
+  .ux .u-choices { display: grid; gap: 6px; }
+  .ux .u-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-raised); cursor: pointer; }
+  .ux .u-choice input { margin: 3px 0 0; accent-color: var(--amber); flex: none; }
+  .ux .u-choice:has(input:checked) { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--bg-raised)); }
+  .ux .u-choice:has(input:focus-visible) { outline: 2px solid var(--amber); outline-offset: 1px; }
+  .ux .u-choice b { font-size: 13px; }
+  .ux .u-choice span { display: block; font-size: 12px; color: var(--text-dim); line-height: 1.4; margin-top: 1px; }
+  .ux .u-form-foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 4px; }
+  .ux .u-form-foot button.primary { padding: 7px 14px; border-radius: 7px; cursor: pointer; }
+  .ux .u-fine { font-size: 11.5px; color: var(--text-dim); line-height: 1.45; margin: 10px 0 0; }
   /* An invitation is an OBJECT to hand over, not a sentence: a box, a monospace
      URL that breaks anywhere instead of trailing off, and a Copy button. */
   #inviteBox, #peerInviteBox { margin: 0 0 14px; border: 1px solid var(--amber); border-radius: 8px; padding: 10px 12px; background: var(--amber-soft); }
-  .users-panel .ib-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text); font-weight: 500; }
-  .users-panel .ib-head button { flex: none; }
+  .ux .ib-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text); font-weight: 500; }
+  .ux .ib-head button { flex: none; }
   #inviteBox .ib-url { margin-top: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.45; word-break: break-all; user-select: all; }
   #peerInviteBox .ib-prompt { margin-top: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; max-height: 260px; overflow: auto; user-select: all; }
   /* Two-factor: your own sign-in, in its own tab. */
@@ -4314,18 +4367,25 @@
 </div>
 
 <div id="reportsOverlay" class="overlay" hidden>
-  <div class="sec-panel">
+  <div class="sec-panel modal ux reports-panel" role="dialog" aria-labelledby="reportsTitle">
     <div class="sec-head">
-      <strong>Agent reports</strong>
+      <strong id="reportsTitle">Agent reports</strong>
       <button id="reportsClose" title="Close">✕</button>
     </div>
-    <p class="sec-note">Agents that hit something only a human can fix — an expired token, an access they don't have, a bug — ask for help here. Fix it, then mark it resolved (and reload the agent if you changed a secret).</p>
-    <ul id="reportsList" class="sec-events rep-list"></ul>
+    <!-- Open and resolved never mix: what needs a human now is the whole first tab. -->
+    <div class="u-tabs" role="tablist" id="reportsTabs">
+      <button type="button" role="tab" data-rtab="open" aria-selected="true">Open <span class="u-count" id="reportsOpenCount"></span></button>
+      <button type="button" role="tab" data-rtab="resolved" aria-selected="false">Resolved <span class="u-count" id="reportsDoneCount"></span></button>
+    </div>
+    <div class="modal-body">
+      <p class="u-lede">Agents that hit something <b>only a human can fix</b> — an expired token, an access they don't have, a bug — ask for help here. Fix it, then mark it resolved (and reload the agent if you changed a secret).</p>
+      <ul id="reportsList" class="rep-list"></ul>
+    </div>
   </div>
 </div>
 
 <div id="usersOverlay" class="overlay" hidden>
-  <div class="sec-panel modal users-panel" role="dialog" aria-labelledby="usersTitle">
+  <div class="sec-panel modal ux users-panel" role="dialog" aria-labelledby="usersTitle">
     <div class="sec-head">
       <strong id="usersTitle">Users &amp; access</strong>
       <button id="usersClose" title="Close">✕</button>
@@ -4346,7 +4406,7 @@
           <div class="ib-url" id="inviteUrl"></div>
         </div>
         <div class="u-section-title">Accounts</div>
-        <ul id="usersList"></ul>
+        <ul id="usersList" class="u-list"></ul>
         <form id="usersAdd" class="u-form" autocomplete="off">
           <div class="u-form-title">Invite a person</div>
           <p class="u-form-hint">You get a one-time link, valid 48 hours. Send it to them: they choose their password on it.</p>
@@ -4368,7 +4428,7 @@
           <div class="ib-prompt" id="peerInvitePrompt"></div>
         </div>
         <div class="u-section-title">Invited agents</div>
-        <ul id="peersList"></ul>
+        <ul id="peersList" class="u-list"></ul>
         <form id="peersAdd" class="u-form" autocomplete="off">
           <div class="u-form-title">Invite an agent</div>
           <p class="u-form-hint">Nothing is sent anywhere: you copy the prompt shown afterwards and paste it into the agent you are inviting.</p>
@@ -4410,32 +4470,43 @@
 </div>
 
 <div id="profilesOverlay" class="overlay" hidden>
-  <div id="profilesPanel" class="sec-panel pinned">
-    <div class="pin-head">
-      <div class="sec-head">
-        <strong>Agent profiles</strong>
-        <button id="profilesClose" title="Close">✕</button>
-      </div>
-      <p class="sec-note">A profile is a named role applied at spawn: a system prompt, native Claude permission guardrails (e.g. no <code>git commit</code>), extra secrets, and an optional model. Global — reusable on any repo. <b>Soft</b>: agents run as you, so this is a role + guardrail layer, not a sandbox.</p>
+  <div id="profilesPanel" class="sec-panel modal ux profiles-panel" role="dialog" aria-labelledby="profilesTitle">
+    <div class="sec-head">
+      <strong id="profilesTitle">Agent profiles</strong>
+      <button id="profilesClose" title="Close">✕</button>
     </div>
-    <div class="pin-body">
-    <ul id="profilesList"></ul>
-    <hr style="border:none;border-top:1px solid rgba(255,255,255,.1);margin:12px 0">
-    <div class="sec-head"><strong id="profEditTitle">New profile</strong></div>
-    <div class="field"><span class="label">Name</span><input id="profName" placeholder="marketing" autocomplete="off" spellcheck="false"></div>
-    <div class="field"><span class="label">Role (system prompt)</span><textarea id="profRole" rows="3" placeholder="You are the paid-marketing agent for this product…"></textarea>
-      <span class="check-hint" id="profTracked" hidden data-ico="paperclip" data-ico-size="12">Tracked — this is the prompt shipped with the build, and it updates itself. <button type="button" class="linkish" id="profFork">Edit it anyway</button></span>
+    <!-- The list and the form never share a screen: the form is long, and stacked
+         under the list it pushed "Save" out of sight. -->
+    <div class="u-tabs" role="tablist" id="profilesTabs">
+      <button type="button" role="tab" data-ptab="list" aria-selected="true">Profiles <span class="u-count" id="profilesCount"></span></button>
+      <button type="button" role="tab" data-ptab="form" aria-selected="false" id="profEditTitle">New profile</button>
     </div>
-    <label class="check"><input type="checkbox" id="profReadonly"><span>Read-only preset <span class="check-hint">— deny git commit/push/add/reset/rebase/merge/checkout</span></span></label>
-    <div class="field"><span class="label">Deny (one per line)</span><textarea id="profDeny" rows="2" placeholder="Bash(git commit:*)"></textarea></div>
-    <div class="field"><span class="label">Model (optional)</span><input id="profModel" placeholder="claude-opus-4-8" autocomplete="off" spellcheck="false"></div>
-    <div class="field"><span class="label">Thinking effort <span class="check-hint">— how hard agents of this role think before answering; higher costs more tokens</span></span><select id="profEffort"></select></div>
-    <div class="field"><span class="label">Secrets injected <span class="check-hint">— read-only: values resolve per group when an agent starts (its own group's, then shared with it, then the public ones' — Main included)</span></span><ul id="profSecretsList" class="prof-secrets-ro"></ul><button type="button" class="linkish" id="profToSecrets">→ Manage secrets</button></div>
-    <div class="field"><span class="label">MCP servers (JSON, optional) <span class="check-hint">— passed to its agents at spawn; write a secret as <code>${NAME}</code> and tick NAME above, never its value</span></span><textarea id="profMcp" rows="4" spellcheck="false" placeholder='{ "matomo": { "type": "http", "url": "https://…", "headers": { "Authorization": "Bearer ${MATOMO_TOKEN}" } } }'></textarea></div>
-    <div style="display:flex;gap:8px;margin-top:12px">
-      <button id="profSave" class="primary">Save profile</button>
-      <button id="profReset">Clear form</button>
+    <div class="modal-body">
+      <section data-ppane="list" role="tabpanel">
+        <p class="u-lede">A profile is a <b>named role applied at spawn</b>: a system prompt, native Claude permission guardrails (e.g. no <code>git commit</code>), extra secrets and an optional model. Global — reusable on any repo. <b>Soft</b>: agents run as you, so this is a role + guardrail layer, not a sandbox.</p>
+        <ul id="profilesList" class="u-list"></ul>
+        <button type="button" class="prof-new" id="profNew">＋ New profile</button>
+      </section>
+      <section data-ppane="form" role="tabpanel" hidden>
+        <div class="field"><span class="label">Name</span><input id="profName" placeholder="marketing" autocomplete="off" spellcheck="false"></div>
+        <div class="field"><span class="label">Role (system prompt)</span><textarea id="profRole" rows="5" placeholder="You are the paid-marketing agent for this product…"></textarea>
+          <span class="check-hint" id="profTracked" hidden data-ico="paperclip" data-ico-size="12">Tracked — this is the prompt shipped with the build, and it updates itself. <button type="button" class="linkish" id="profFork">Edit it anyway</button></span>
+        </div>
+        <div class="field"><span class="label">Guardrails</span>
+          <label class="u-choice"><input type="checkbox" id="profReadonly"><div><b>Read-only preset</b><span>Denies git commit / push / add / reset / rebase / merge / checkout.</span></div></label>
+        </div>
+        <div class="field"><span class="label">Deny <span class="check-hint">— one pattern per line</span></span><textarea id="profDeny" rows="2" placeholder="Bash(git commit:*)" spellcheck="false"></textarea></div>
+        <div class="prof-row">
+          <div class="field"><span class="label">Model <span class="check-hint">— optional</span></span><input id="profModel" placeholder="claude-opus-4-8" autocomplete="off" spellcheck="false"></div>
+          <div class="field"><span class="label">Thinking effort</span><select id="profEffort" title="How hard agents of this role think before answering; higher costs more tokens"></select></div>
+        </div>
+        <div class="field"><span class="label">Secrets injected <span class="check-hint">— read-only: values resolve per group when an agent starts (its own group's, then shared with it, then the public ones' — Main included)</span></span><ul id="profSecretsList" class="prof-secrets-ro"></ul><button type="button" class="linkish" id="profToSecrets">→ Manage secrets</button></div>
+        <div class="field"><span class="label">MCP servers <span class="check-hint">— JSON, optional; passed to its agents at spawn. Write a secret as <code>${NAME}</code> and tick NAME above, never its value</span></span><textarea id="profMcp" rows="4" spellcheck="false" placeholder='{ "matomo": { "type": "http", "url": "https://…", "headers": { "Authorization": "Bearer ${MATOMO_TOKEN}" } } }'></textarea></div>
+      </section>
     </div>
+    <div class="modal-foot" id="profFoot" hidden>
+      <button id="profReset" type="button">Clear form</button>
+      <button id="profSave" type="button" class="primary">Save profile</button>
     </div>
   </div>
 </div>
@@ -17602,34 +17673,60 @@
     onPick(next.dataset.profile);
     next.focus();
   }
+  let profilesTab = "list";
+  function showProfilesTab(name) {
+    profilesTab = name;
+    for (const b of document.querySelectorAll("#profilesTabs [data-ptab]")) b.setAttribute("aria-selected", String(b.dataset.ptab === name));
+    for (const sec of document.querySelectorAll("#profilesPanel [data-ppane]")) sec.hidden = sec.dataset.ppane !== name;
+    // Save / Clear belong to the form only: on the list they would save nothing visible.
+    $("profFoot").hidden = name !== "form";
+  }
+  $("profilesTabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ptab]");
+    if (b) showProfilesTab(b.dataset.ptab);
+  });
+  $("profNew").addEventListener("click", () => { clearProfileForm(); showProfilesTab("form"); $("profName").focus(); });
   function renderProfilesList() {
     const ul = $("profilesList");
-    ul.innerHTML = "";
+    ul.replaceChildren();
     // Hidden here too: their prompt is taken from the repo at every boot, so
     // "edit" would lose the input without a word, and "delete" would not survive
     // the restart.
     const listed = profileCache.filter((p) => p && !managedProfile(p.name));
-    if (!listed.length) ul.innerHTML = '<li><span style="opacity:.6">no profiles yet</span></li>';
+    $("profilesCount").textContent = listed.length ? String(listed.length) : "";
+    if (!listed.length) ul.appendChild(Object.assign(document.createElement("li"), { className: "u-empty", textContent: "No profile yet." }));
     for (const p of listed) {
       const li = document.createElement("li");
       const meta = document.createElement("div");
       // Name and model as textContent: a profile can be created by an agent
       // (PUT /profiles), so its name is not trusted data.
-      const strong = document.createElement("b");
-      strong.textContent = p.name;
-      // SYMMETRIC access badge (padlock read-only / pencil full access) + explanation on
+      const name = document.createElement("span");
+      name.className = "p-name";
+      name.textContent = p.name;
+      meta.appendChild(name);
+      // SYMMETRIC access chip (padlock read-only / pencil full access) + explanation on
       // hover — same source as the New agent cards (profileBadges, tested), so an
       // unrestricted profile is no longer "icon-less" (the padlock ambiguity).
       const access = (window.profileBadges ? window.profileBadges(p) : [])[0];
-      const guard = document.createElement("span");
-      if (access && access.icon) {
-        guard.append(" ", LineIcons.el(access.icon, 11));
-        guard.title = access.label + " — " + access.title;
+      if (access) {
+        const chip = document.createElement("span");
+        chip.className = "p-chip" + ((p.deny || []).length ? " locked" : "");
+        if (access.icon) chip.appendChild(LineIcons.el(access.icon, 10));
+        chip.append(access.label);
+        chip.title = access.title;
+        meta.appendChild(chip);
+      }
+      if (p.model) {
+        const m = document.createElement("span");
+        m.className = "p-chip model";
+        m.textContent = p.model;
+        meta.appendChild(m);
       }
       const pmeta = document.createElement("div");
       pmeta.className = "pmeta";
-      pmeta.textContent = `${(p.secrets || []).length} secret(s)${p.model ? " · " + p.model : ""}`;
-      meta.append(strong, guard, pmeta);
+      const n = (p.secrets || []).length;
+      pmeta.textContent = n ? n + " secret" + (n > 1 ? "s" : "") : "no secret";
+      meta.appendChild(pmeta);
       // A role that stores no prompt uses the build's and is always current, so
       // it needs no badge. Only a rewritten one can fall behind — and when the
       // build has moved since they forked it, say THAT rather than a bare
@@ -17638,20 +17735,26 @@
         const drift = document.createElement("span");
         drift.className = "prof-drift";
         const stale = p.origin === "outdated";
-        drift.textContent = stale ? "✎ edited · update available" : "✎ edited";
+        drift.textContent = stale ? " · ✎ edited · update available" : " · ✎ edited";
         drift.title = stale
           ? "You rewrote this role, and the prompt shipped with this build has changed since. "
             + "Restoring adopts the new one — and keeps tracking later ones."
           : "You rewrote this role, so it no longer follows the shipped prompt. "
             + "Roles you have not edited track the build and update on their own.";
-        meta.insertBefore(drift, pmeta);
+        pmeta.appendChild(drift);
       }
       const btns = document.createElement("div");
+      btns.className = "u-actions";
+      const btn = (label, fn, cls, title) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.textContent = label;
+        if (cls) b.className = cls;
+        if (title) b.title = title;
+        b.addEventListener("click", fn);
+        btns.appendChild(b);
+      };
       if (p.origin === "edited" || p.origin === "outdated") {
-        const reset = document.createElement("button");
-        reset.textContent = "restore";
-        reset.title = "Hand this role back to the build: it uses the shipped prompt again, and follows later ones. Guardrails, secrets and model are kept.";
-        reset.addEventListener("click", async () => {
+        btn("Restore", async () => {
           if (!confirm("Hand " + p.name + " back to the build?\n\nIt uses the shipped prompt again and follows later updates. Your edits to the text are lost; its guardrails, secrets and model are kept."))
             return;
           const r = await fetch("/profiles/restore", {
@@ -17660,19 +17763,16 @@
           });
           if (!r.ok) { alert("Restore failed: " + ((await r.json().catch(() => ({}))).error || r.status)); return; }
           await loadProfilesInto(); renderProfilesList();
-        });
-        btns.appendChild(reset);
+        }, "", "Hand this role back to the build: it uses the shipped prompt again, and follows later ones. Guardrails, secrets and model are kept.");
       }
-      const edit = document.createElement("button"); edit.textContent = "edit";
-      edit.addEventListener("click", () => fillProfileForm(p));
-      const del = document.createElement("button"); del.textContent = "delete"; del.style.color = "#e26";
-      del.addEventListener("click", async () => {
+      btn("Edit", () => { fillProfileForm(p); showProfilesTab("form"); });
+      btn("Delete", async () => {
+        if (!confirm("Delete the profile " + p.name + "?")) return;
         const r = await fetch("/profiles?name=" + encodeURIComponent(p.name), { method: "DELETE" });
         // Admin-only on the server: say why instead of a row that just stays put.
         if (!r.ok) return alert((await r.json().catch(() => ({}))).error || "Delete failed.");
         await loadProfilesInto(); renderProfilesList();
-      });
-      btns.append(edit, del);
+      }, "danger");
       li.append(meta, btns);
       ul.appendChild(li);
     }
@@ -17690,7 +17790,7 @@
   }
 
   function fillProfileForm(p) {
-    $("profEditTitle").textContent = "Edit: " + p.name;
+    $("profEditTitle").textContent = "Edit · " + p.name;
     $("profName").value = p.name;
     // Un rôle suivi ne stocke pas son texte : on affiche celui que le build
     // résout, pour qu'on puisse LIRE le rôle qu'on s'apprête à lancer.
@@ -17788,7 +17888,7 @@
     );
     const r = await fetch("/profiles", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!r.ok) return alert((await r.json().catch(() => ({}))).error || "Save failed.");
-    await loadProfilesInto(); renderProfilesList(); clearProfileForm();
+    await loadProfilesInto(); renderProfilesList(); clearProfileForm(); showProfilesTab("list");
   });
   // Bifurquer = assumer le texte : à partir de là il est à toi et ne suivra plus.
   $("profFork").addEventListener("click", () => { editForked = true; syncTrackedPrompt(); $("profRole").focus(); });
@@ -17798,6 +17898,7 @@
     await loadProfilesInto();
     renderProfilesList();
     if (p) fillProfileForm(p); else clearProfileForm();
+    showProfilesTab(p ? "form" : "list");
     $("profilesOverlay").hidden = false;
   }
   /** Closing repaints the grid: a created profile appears at once, and the
@@ -18281,38 +18382,49 @@
     if (!$("reportsOverlay").hidden) renderReports();
   };
   const REPORT_KIND = { access: ["key", "access"], bug: ["bug", "bug"], blocked: ["blocked", "blocked"] };
+  let reportsTab = "open";
   function reportRow(r) {
-    const li = document.createElement("li");
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const li = el("li");
     if (r.unread) li.classList.add("unread");
     if (r.status === "resolved") li.classList.add("resolved");
-    const head = document.createElement("div");
-    head.className = "rep-head";
-    const kind = document.createElement("span");
+    const head = el("div", "rep-head");
     const rk = REPORT_KIND[r.kind];
-    if (rk) kind.append(LineIcons.el(rk[0], 12), rk[1]); else kind.textContent = r.kind;
-    const title = document.createElement("span");
-    title.className = "rep-title";
-    title.textContent = r.title + (r.count > 1 ? "  ×" + r.count : "");
+    const kind = el("span", "rep-kind k-" + (rk ? r.kind : "other"));
+    if (rk) kind.append(LineIcons.el(rk[0], 11), rk[1]); else kind.textContent = r.kind;
+    const title = el("span", "rep-title", r.title);
+    if (r.count > 1) title.appendChild(el("span", "rep-times", "×" + r.count));
     head.append(kind, title);
-    const meta = document.createElement("div");
-    meta.className = "rep-meta";
-    meta.textContent = r.agent + (r.profile ? " · " + r.profile : "") + " · " + new Date(r.lastAt).toLocaleString() +
-      (r.secret ? " · secret " + r.secret : "") +
-      (r.status === "resolved" ? " · resolved by " + r.resolvedBy : "");
+    const meta = el("div", "rep-meta");
+    const sep = () => meta.appendChild(el("span", "dot", "·"));
+    meta.appendChild(el("span", "rep-agent", r.agent));
+    if (r.profile) { sep(); meta.appendChild(el("span", null, r.profile)); }
+    sep();
+    const when = el("span", null, relTime(r.lastAt));
+    when.title = new Date(r.lastAt).toLocaleString();
+    meta.appendChild(when);
+    if (r.secret) { sep(); meta.appendChild(el("code", null, r.secret)); }
+    if (r.status === "resolved") { sep(); meta.appendChild(el("span", null, "resolved by " + r.resolvedBy)); }
     li.append(head, meta);
     if (r.body) {
-      const pre = document.createElement("pre");
-      pre.className = "rep-body";
-      pre.textContent = r.body;
-      li.appendChild(pre);
+      const body = el("p", "rep-body folded", r.body);
+      li.appendChild(body);
+      // Offer "Show more" only when the fold actually hides something.
+      requestAnimationFrame(() => {
+        if (body.scrollHeight <= body.clientHeight + 1) { body.classList.remove("folded"); return; }
+        const more = el("button", "rep-more", "Show more");
+        more.type = "button";
+        more.addEventListener("click", () => {
+          const open = body.classList.toggle("folded");
+          more.textContent = open ? "Show more" : "Show less";
+        });
+        body.after(more);
+      });
     }
-    const acts = document.createElement("div");
-    acts.className = "rep-actions";
+    const acts = el("div", "rep-actions");
     const btn = (label, fn, cls) => {
-      const b = document.createElement("button");
+      const b = el("button", cls || null, label);
       b.type = "button";
-      b.textContent = label;
-      if (cls) b.className = cls;
       b.addEventListener("click", fn);
       acts.appendChild(b);
     };
@@ -18334,13 +18446,27 @@
   async function renderReports() {
     const box = await reportsInbox();
     const ul = $("reportsList");
-    if (!box) { ul.replaceChildren(Object.assign(document.createElement("li"), { className: "ev-empty", textContent: "couldn't load — admins only" })); return; }
-    ul.replaceChildren(...(box.reports.length ? box.reports.map(reportRow)
-      : [Object.assign(document.createElement("li"), { className: "ev-empty", textContent: "no agent has asked for help" })]));
+    const empty = (text) => Object.assign(document.createElement("li"), { className: "rep-empty", textContent: text });
+    if (!box) { ul.replaceChildren(empty("Couldn't load — admins only.")); return; }
+    const open = box.reports.filter((r) => r.status === "open");
+    const done = box.reports.filter((r) => r.status !== "open");
+    $("reportsOpenCount").textContent = open.length ? String(open.length) : "";
+    $("reportsDoneCount").textContent = done.length ? String(done.length) : "";
+    for (const b of document.querySelectorAll("#reportsTabs [data-rtab]")) b.setAttribute("aria-selected", String(b.dataset.rtab === reportsTab));
+    const shown = reportsTab === "open" ? open : done;
+    ul.replaceChildren(...(shown.length ? shown.map(reportRow)
+      : [empty(reportsTab === "open" ? "No agent is waiting for help." : "Nothing resolved yet.")]));
     await fetch("/reports/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
     refreshReportsBadge();
   }
+  $("reportsTabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-rtab]");
+    if (!b || b.dataset.rtab === reportsTab) return;
+    reportsTab = b.dataset.rtab;
+    renderReports();
+  });
   $("reportsBtn").addEventListener("click", async () => {
+    reportsTab = "open";
     $("reportsOverlay").hidden = false;
     await renderReports();
   });
