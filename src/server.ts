@@ -11105,6 +11105,9 @@ app.post("/models/default", (req, res) => {
 });
 
 type ClientMessage =
+  /** A liveness probe from a browser that suspects its socket died while the
+   *  machine slept; answered `pong`, and deliberately NOT activity. */
+  | { type: "ping" }
   | {
       type: "start";
       /** NEW agent only: the target group; honoured iff the caller can see it. */
@@ -14148,6 +14151,11 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
     } catch {
       return fail("unreadable message");
     }
+
+    // A liveness probe (the browser woke up and checks its socket is still
+    // real, `probeLinks`). Answered before anything else: it is not activity —
+    // counting it would hold the auto-reload's quiet window open on every wake.
+    if (msg?.type === "ping") return send({ type: "pong" });
 
     try {
       // This connection can outlive the Live it attached to: a resume that
