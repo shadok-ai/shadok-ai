@@ -30,6 +30,7 @@ import {
   type TuiDialog,
   type HistoryTurn,
 } from "./extract.js";
+import { historyDelta, sinceIds } from "./history-delta.js";
 import { fileCard, sentFilePaths, contentTypeFor, isImageFile, isVideoFile, parseByteRange } from "./download.js";
 import {
   OFFER_TOOL, filesFileFor, loadOffers, saveOffers, offerVerdict, withOffer,
@@ -11144,6 +11145,9 @@ type ClientMessage =
       guestPhone?: string;
       cwd?: string;
       resume?: string;
+      /** A RECONNECTING tab: the ids of the last message it already shows, so
+       *  only the turns from there on are sent (`historyDelta`). */
+      since?: string[];
       continue?: boolean;
       worktree?: boolean;
       /** Reopen: recreate this worktree branch's checkout if it was reclaimed. */
@@ -14099,6 +14103,15 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
   const send = (msg: object) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
   };
+  /** A tab's history: only what it is missing when it says what it has
+   *  (`since`, a reconnect), else all of it. `delta` tells the page to replace
+   *  from the first turn sent instead of rebuilding the whole chat. */
+  let historySince: string[] | null = null;
+  const sendHistory = (turns: HistoryTurn[]) => {
+    const delta = historyDelta(turns, historySince);
+    if (delta) send({ type: "history", turns: delta, delta: true });
+    else if (turns.length) send({ type: "history", turns });
+  };
   // `code` is optional and purely additive: it lets a machine client (the cron
   // driver) tell "the session is busy" — a transient miss worth replaying —
   // apart from any other refusal, without matching on the message text.
@@ -14219,6 +14232,8 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
         case "start": {
           if (session) return fail("session already started");
           if (roomId) return fail("this connection is a room, not an agent");
+          // Only meaningful on a resume; a malformed list is ignored (full replay).
+          historySince = msg.resume ? sinceIds(msg.since) : null;
           // A BOXED caller — a guest's agent, one of the strangers on an open DM
           // door (`guestConversationOf`) — may only ever reattach to ITSELF: no
           // new agent, no other session. Refused here rather than at the group
@@ -14705,8 +14720,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
               session.idleTimer = null;
             }
             session.clients.add(ws);
-            const turns = historyWithOffers(loadHistory(session.cwd, id, session.transcriptHome), id);
-            if (turns.length) send({ type: "history", turns });
+            sendHistory(historyWithOffers(loadHistory(session.cwd, id, session.transcriptHome), id));
             send({
               type: "ready",
               instanceKey: instanceKey(),
@@ -14928,8 +14942,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           }
           session.clients.add(ws);
           if (resumed) {
-            const turns = historyWithOffers(loadHistory(effectiveCwd, id, session.transcriptHome), id);
-            if (turns.length) send({ type: "history", turns });
+            sendHistory(historyWithOffers(loadHistory(effectiveCwd, id, session.transcriptHome), id));
           }
           // The group's first-run script, for a conversation that still owes
           // one (`prepareConversation`). It runs once the agent AND its channel
