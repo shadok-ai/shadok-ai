@@ -11005,7 +11005,7 @@
       t.reconnectAttempts = 0;
       // Reattach to the SAME session once we know its id; a brand-new tab still
       // starts fresh (no sessionId yet).
-      const start = t.sessionId ? { ...t.launchMsg, resume: t.sessionId } : t.launchMsg;
+      const start = t.sessionId ? { ...t.launchMsg, resume: t.sessionId, ...sinceFor(t) } : t.launchMsg;
       if (t.sessionId) showChatSkeleton(t); // a resume has history on its way
       else showSpawnLoader(t); // a reconnect before `ready`: no-op if already shown
       ws.send(JSON.stringify({ type: "start", origin: "web", ...start }));
@@ -11023,6 +11023,18 @@
       if (t.facListen) { try { t.facListen(msg); } catch {} }
       handleMessage(t, msg);
     });
+  }
+
+  /** What a reconnecting tab already shows: the ids of its last stamped
+   *  message, so the server sends only what follows (`historyDelta`) and the
+   *  chat is completed in place instead of rebuilt. Nothing on a first load,
+   *  or once a delta could not be placed (`fullHistory`). */
+  function sinceFor(t) {
+    if (t.fullHistory) { t.fullHistory = false; return {}; }
+    const stamped = t.transcriptEl.querySelectorAll(":scope > [data-msg-ids]");
+    const last = stamped[stamped.length - 1];
+    const ids = last ? last.dataset.msgIds.split(" ").filter(Boolean) : [];
+    return ids.length ? { since: ids } : {};
   }
 
   function scheduleReconnect(t) {
@@ -12231,13 +12243,38 @@
         // The lead's birth loader survives the wipe: it stays over the replayed
         // history until the first answer (endBirth).
         const birthLoader = t.birth ? el.querySelector(":scope > .spawn-loader") : null;
-        el.innerHTML = "";
-        if (birthLoader) el.append(birthLoader);
-        t.unreadSep = null; // the separator element went with the wipe
-        // The draft cards went with it too; the replay re-renders them.
-        t.drafts = new Map();
-        t.draftEls = new Map();
-        addTurn(t, "system", "", "— resumed session history —");
+        if (msg.delta) {
+          // A reconnect that said what it has: only the turns from the one
+          // holding its last message. Replace from the first bubble of that
+          // turn on — it may have grown — and keep everything above as it is:
+          // no teardown, no flash, the reader's place untouched.
+          const first = new Set(msg.turns[0]?.ids || []);
+          const anchor = [...el.querySelectorAll(":scope > [data-msg-ids]")]
+            .find((n) => n.dataset.msgIds.split(" ").some((id) => first.has(id)));
+          if (!anchor) {
+            // Cannot place it (the page changed under us): ask for everything.
+            t.fullHistory = true;
+            try { t.ws?.close(); } catch {}
+            break;
+          }
+          while (anchor.nextSibling) anchor.nextSibling.remove();
+          anchor.remove();
+          if (birthLoader && !birthLoader.isConnected) el.append(birthLoader);
+          if (t.unreadSep && !t.unreadSep.isConnected) t.unreadSep = null;
+          // A draft card that went with the cut is re-rendered by the replay;
+          // its entry must go too, or the replay would update the detached one.
+          for (const [id, card] of t.draftEls || []) {
+            if (!card.isConnected) { t.draftEls.delete(id); t.drafts?.delete(id); }
+          }
+        } else {
+          el.innerHTML = "";
+          if (birthLoader) el.append(birthLoader);
+          t.unreadSep = null; // the separator element went with the wipe
+          // The draft cards went with it too; the replay re-renders them.
+          t.drafts = new Map();
+          t.draftEls = new Map();
+          addTurn(t, "system", "", "— resumed session history —");
+        }
         // Read by stampMsgIds: no link jump from inside the replay (below).
         t.replaying = true;
         for (const h of msg.turns) {
