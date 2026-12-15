@@ -11017,6 +11017,7 @@
     });
     ws.addEventListener("message", (ev) => {
       const msg = JSON.parse(ev.data);
+      if (msg.type === "pong") return probeAnswered(t, ws);
       // The Skill Factory's editor follows its Skillsmith's conversation from
       // its own prompt panel; the tab itself handles the message as usual.
       if (t.facListen) { try { t.facListen(msg); } catch {} }
@@ -11050,7 +11051,10 @@
     const eager = Date.now() < reloadExpectedUntil;
     const delay = eager
       ? 600 + Math.floor(Math.random() * 300)   // ~0.6–0.9s, no growth
-      : Math.min(15000, 1000 * 2 ** n) + Math.floor(Math.random() * 500);
+      // Capped low while someone is looking: after a wake the network takes a
+      // few seconds to come back, and a 15s step left the tab on "reconnecting"
+      // long after it could have attached. A failed attempt costs nothing.
+      : Math.min(document.hidden ? 15000 : 5000, 1000 * 2 ** n) + Math.floor(Math.random() * 500);
     setTabState(t, "dead", eager ? "updating — reconnecting…" : "link lost — reconnecting…");
     t.reconnectTimer = setTimeout(() => { if (!t.closing) openLink(t); }, delay);
   }
@@ -11093,12 +11097,67 @@
     }
   }
 
-  // Reconnect the links that dropped while we were away — but never disturb a
-  // healthy one (see reconnectAllNow). Only a bfcache restore forces, because
-  // there the old sockets are dead yet fire no `close`.
-  window.addEventListener("online", () => reconnectAllNow(false));
-  window.addEventListener("pageshow", (e) => reconnectAllNow(!!e.persisted));
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) reconnectAllNow(false); });
+  /** Ask every link that still reports OPEN whether it is real: a `ping` the
+   *  server answers `pong`. After a sleep a socket can be OPEN here and long
+   *  gone on the server (its heartbeat terminated it while the lid was shut,
+   *  and the FIN never reached us), and nothing would ever tell us — the page
+   *  looks connected while a prompt goes nowhere, until the next send. That is
+   *  why reconnectAllNow skips OPEN links rather than churning them all (see
+   *  there): a probe replaces only the links that do not answer, so a healthy
+   *  one is never disturbed and a dead one comes back in seconds. */
+  // Generous: a busy server (replaying several histories at once) must not get
+  // a healthy link replaced — which would replay its history once more.
+  const PROBE_TIMEOUT_MS = 8000;
+  function probeLinks() {
+    for (const t of tabs) {
+      const ws = t.ws;
+      if (t.closing || !ws || ws.readyState !== WebSocket.OPEN || t.probe) continue;
+      const timer = setTimeout(() => {
+        if (t.probe?.ws !== ws) return;
+        t.probe = null;
+        if (t.closing || t.ws !== ws) return;
+        // No answer: the link is dead. Replace it, then drop the zombie — its
+        // `close` sees `t.ws !== ws` and schedules nothing more.
+        if (t.reconnectTimer) clearTimeout(t.reconnectTimer);
+        t.reconnectAttempts = 0;
+        if (t.roomId) t.ws = null; // openRoomLink keeps a link it believes OPEN
+        openLink(t);
+        try { ws.close(); } catch {}
+      }, PROBE_TIMEOUT_MS);
+      t.probe = { ws, timer };
+      try { ws.send(JSON.stringify({ type: "ping" })); } catch {}
+    }
+  }
+  function probeAnswered(t, ws) {
+    if (t.probe?.ws !== ws) return;
+    clearTimeout(t.probe.timer);
+    t.probe = null;
+  }
+
+  /** The machine was asleep: timers stop, so a tick that lands long after the
+   *  previous one IS the wake. Neither `online` (the browser may never have
+   *  gone offline) nor `visibilitychange` (the tab may have stayed visible)
+   *  reliably fires on a laptop lid. */
+  function comeBack() {
+    reconnectAllNow(false);
+    probeLinks();
+  }
+  let lastTick = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    // A HIDDEN tab's timers are throttled to about one a minute, which would
+    // read as a wake every minute; it is covered by `visibilitychange` instead.
+    if (now - lastTick > 15000 && !document.hidden) comeBack();
+    lastTick = now;
+  }, 3000);
+
+  // Reconnect the links that dropped while we were away, and probe the ones
+  // that claim to be alive — but never force-replace a healthy one (see
+  // reconnectAllNow). Only a bfcache restore forces, because there the old
+  // sockets are dead yet fire no `close`.
+  window.addEventListener("online", comeBack);
+  window.addEventListener("pageshow", (e) => { reconnectAllNow(!!e.persisted); if (!e.persisted) probeLinks(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) comeBack(); });
 
   /**
    * Lists the agents alive in the server right now — including ones spawned
@@ -13043,6 +13102,7 @@
     ws.addEventListener("message", (ev) => {
       let msg;
       try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === "pong") return probeAnswered(tab, ws);
       handleRoomMessage(tab, msg);
     });
     ws.addEventListener("close", () => {
