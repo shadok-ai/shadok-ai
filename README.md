@@ -335,7 +335,10 @@ Enter to skip; you can add it later from the web UI).
   children simply move up a level.
 - **Quota gauges + pace guard** — 5h and 7d subscription usage, with an
   optional block when you're burning faster than the window elapses (any
-  message can force through).
+  message can force through). An admin can switch the guard off for the whole
+  instance (version menu → *New agents* → *Pace guard*, `POST /pace-guard`):
+  messages are then never held back and auto-retries never wait, while the
+  gauges keep showing usage.
   On an instance whose agents run on a long-lived `setup-token` (multi-tenant),
   that token cannot read usage (it is scoped `user:inference` only), so the gauges
   stay blank unless you add the **usage gauge login**: version menu → *Set up
@@ -2150,7 +2153,7 @@ client, or immediately on an explicit `stop` (which ends it for everyone).
 | Message | Purpose |
 |---|---|
 | `{type:"start", cwd?, resume?, continue?, worktree?, branch?, repo?, profile?, parent?, origin?}` | starts or attaches to the session (once per connection). `origin` (`"web"`, `"cron"`, `"telegram"`, `"agent"`, `"peer"`, `"cli"`) travels with `prompt-echo` so other clients can say who spoke. It is DERIVED by the server from what the connection proved (system-drive secret, Telegram-bridge secret, agent session key, peer token, same-origin browser); the frame's own `origin` is only honoured to narrow an unauthenticated local client to `"cli"`/`"boot"`. A line of the prompt text shaped like a header, ledger block or cron/agent mark is prefixed with `\` so it stays text — and a prompt from someone (web/telegram/cli/agent) also reaches the TUI under a `⟦platform · time · sender⟧` header, so the agent knows whether the human or a sibling agent is talking to it. An `agent` header ends with the sender's short session id — its reply address, since a tab name is not unique — and that id is stripped back out of the name before display, so it never appears in the chat. `parent` records who launched this agent — a refused link is dropped and logged, never fatal to the spawn |
-| `{type:"prompt", text, force?}` | sends a prompt (`force` bypasses the pace guard) |
+| `{type:"prompt", text, force?}` | sends a prompt (`force` bypasses the pace guard; with the guard switched off nothing is ever held back) |
 | `{type:"choose", n}` | single-select dialog: picks and validates option n |
 | `{type:"toggle", n}` / `{type:"confirm"}` | multi-select: toggles option n / submits |
 | `{type:"freetext", n, text}` | "Type something" option: sends a free-form answer |

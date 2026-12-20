@@ -353,7 +353,7 @@ The full message + endpoint reference — every field, every refusal `code`, the
 - shared links (before the gate): `/a/:id` (an agent link — the cockpit when signed in, else the login page with its `og:*` preview, answered 200), `/r/:id` (a room link — the cockpit, else the plain login: no preview naming a room), `/share/card.png?a=<id>` (the preview PNG). The address bar shows the open conversation's link (`syncAddressBar`).
 - media & voice: `/paste`, `/media/:name`, `/files`, `/reports` (+ `/seen`, `/resolve`), `/download`, `/speech` (+ `/listen`)
 - webhooks: `/hooks/:id` (BEFORE the gate, token-authenticated), `/webhooks` (+ `/:id`, `/:id/rotate`) — writes by a browser person, or by an agent on itself
-- ops: `/version`, `/autoupdate`, `/permission-mode`, `/speech` (+ `/speech/listen`), `/ledger`, `/claude-update`, `/telegram`, `/whatsapp` (+ `/whatsapp/link`, `/whatsapp/guests`, `/whatsapp/allow`, `/whatsapp/refused`)
+- ops: `/version`, `/autoupdate`, `/permission-mode`, `/pace-guard`, `/speech` (+ `/speech/listen`), `/ledger`, `/claude-update`, `/telegram`, `/whatsapp` (+ `/whatsapp/link`, `/whatsapp/guests`, `/whatsapp/allow`, `/whatsapp/refused`)
 - connected accounts: `/connect/status`, `/connect/<provider>/{start,complete,done}` (`linkedin`, `google`, `github`), `/connected-accounts` (+ `/:id`, `/:id/log`) — browser person only; `/social/accounts`, `/social/posts`, `/google/actions`, `/github/token` — the agent side (`x-shadok-session-key`); `/social/drafts/:id/{publish,discard}` — browser person only. WS: `social-draft`
 - skills: `/factory/*` (the Skill Factory, `src/factory-routes.ts`), `/commands`
 

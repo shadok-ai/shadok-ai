@@ -44,8 +44,10 @@ export function computePace(w: Window | null, durationSec: number, nowMs: number
  * reason names the window with the highest ratio. With no data it does not
  * block: an unavailable API must not lock the tool.
  */
-export function paceBlock(u: Usage | null, nowMs: number): PaceVerdict {
-  if (!u) return { blocked: false, reason: null };
+export function paceBlock(u: Usage | null, nowMs: number, enabled = true): PaceVerdict {
+  // `enabled` is the instance switch (config `paceGuard`). Off means the guard
+  // never blocks — the gauges keep reporting, only the verdict is silenced.
+  if (!u || !enabled) return { blocked: false, reason: null };
   let worst: { label: string; used: number; pace: number; ratio: number } | null = null;
   for (const key of ["fiveHour", "sevenDay"] as const) {
     const w = u[key];

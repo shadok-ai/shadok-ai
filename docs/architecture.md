@@ -119,7 +119,7 @@ design, and a raw pipe plus a rendered snapshot of the same pane can disagree.
    accept the trust dialog; **auto-answer the resume-from-summary prompt**
    (keep full session). Then send `ready` + `history` (replayed from `.jsonl`)
    + `tokens` + `context`.
-3. **turn**: `prompt` → pace gate (unless `force`) → `pilot.submit()` (through
+3. **turn**: `prompt` → pace gate (unless `force`, or the instance's `paceGuard` switch is off) → `pilot.submit()` (through
    `submitRecovering`: a submit that fails because the TUI no longer takes
    input restarts the agent and delivers the prompt again once, see
    `src/submit-recovery.ts`) →

@@ -242,7 +242,11 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
 
 14. **Pace guard** blocks a prompt when `used > idealPace + PACE_EPSILON`
    (currently 2). A prompt can bypass with `force: true`. A blocked spawn is
-   silent to the parent — surface it if you touch that path.
+   silent to the parent — surface it if you touch that path. An admin can turn
+   the whole guard off (config `paceGuard`, `POST /pace-guard`, version menu);
+   every `paceBlock` call site — the prompt door, the auto-retry and `/usage` —
+   takes that switch, so the composer's confirmation and the server's refusal
+   can never disagree.
 
 <a id="inv-15"></a>
 

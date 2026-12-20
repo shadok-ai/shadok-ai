@@ -85,6 +85,13 @@ export interface Config {
    */
   ledgerEnabled?: boolean;
   /**
+   * The pace guard (src/pace.ts): refuse a prompt, and park an auto-retry, while
+   * the subscription burns faster than its window elapses. Absent means ON —
+   * the guard predates the switch, so an instance that never chose keeps it.
+   * Off silences only the verdict; the quota gauges keep reporting.
+   */
+  paceGuard?: boolean;
+  /**
    * Which release stream to follow: "alpha" (every merge) or "beta" (only a
    * promoted version). Absent means "beta" — an instance that predates this
    * setting keeps updating, just on the calmer channel.
