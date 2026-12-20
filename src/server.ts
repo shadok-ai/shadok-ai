@@ -3191,7 +3191,8 @@ app.get("/usage", async (_req, res) => {
     fiveHour: enrich(u?.fiveHour ?? null, WINDOW_SEC.fiveHour),
     sevenDay: enrich(u?.sevenDay ?? null, WINDOW_SEC.sevenDay),
     fetchedAt: u?.fetchedAt ?? now,
-    ...paceBlock(u, now),
+    ...paceBlock(u, now, paceGuard),
+    guard: paceGuard,
   });
 });
 // Changes made by a session (git status + diff), for the review panel.
@@ -9789,6 +9790,10 @@ let autoUpdate: boolean = resolveAutoUpdate(
 const ledgerEnv = (process.env.SHADOK_LEDGER ?? "").trim();
 let ledgerEnabled: boolean =
   loadConfig().ledgerEnabled ?? (ledgerEnv ? /^(1|true|yes|on)$/i.test(ledgerEnv) : true);
+// The pace guard switch (config `paceGuard`, absent = on). Read by every
+// paceBlock call site — the prompt door, the auto-retry and /usage — so the
+// composer's confirmation and the server's refusal can never disagree.
+let paceGuard: boolean = loadConfig().paceGuard ?? true;
 // Most ledger changes to push ahead of one human prompt. It used to be 8 and
 // the rest collapsed to a "+N more" line — i.e. a returning agent was told a
 // number and not the rows, which is the silo this feature exists to close. The
@@ -9844,7 +9849,7 @@ function broadcastAdmins(msg: object): void {
  *  whether auto-update is armed, and the spawn permission mode. */
 /** What both /version and the WS `version` message report. */
 function versionState() {
-  return { current: OWN_VERSION, latest: latestKnown, autoUpdate, ledgerEnabled, permissionMode, updateChannel, mode: DEPLOYMENT_MODE, migrated: groupsMigrated, migrationState };
+  return { current: OWN_VERSION, latest: latestKnown, autoUpdate, ledgerEnabled, paceGuard, permissionMode, updateChannel, mode: DEPLOYMENT_MODE, migrated: groupsMigrated, migrationState };
 }
 
 function versionMessage(): object {
@@ -11054,6 +11059,19 @@ app.post("/update-channel", (req, res) => {
   // build installed the published version and exited mid-test.
   if (VERSION_CHECK_MIN > 0) void pollVersion();
   res.json({ updateChannel });
+});
+
+// Switch the pace guard on or off for the whole instance. Instance-wide (it
+// decides whether ANY agent's prompt can be held back), so admin only. Takes
+// effect on the next prompt: the guard is read per request, nothing to respawn.
+app.post("/pace-guard", (req, res) => {
+  if (!accountAdmin(req, res, true, "toggle the pace guard")) return;
+  paceGuard = !!req.body?.enabled;
+  const cfg = loadConfig();
+  cfg.paceGuard = paceGuard;
+  saveConfig(cfg);
+  broadcastAll(versionMessage());
+  res.json({ paceGuard });
 });
 
 // Set the spawn permission mode from the GUI. Persisted; only affects agents
@@ -13965,7 +13983,7 @@ function maybeScheduleRetry(s: Live) {
     const verdict =
       s.backend === "custom"
         ? paceBlock(null, Date.now())
-        : paceBlock(await getUsage(usageToken).catch(() => null), Date.now());
+        : paceBlock(await getUsage(usageToken).catch(() => null), Date.now(), paceGuard);
     // A takeover (or teardown) replaced or cleared our timer while we were
     // fetching: this chain is no longer the live one, so stand down — and
     // leave s.retryTimer alone, it now belongs to whoever replaced us.
@@ -15132,7 +15150,9 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // check lives here because this is the single door every user prompt
           // goes through — including the pilotctl thin client.
           // A custom backend spends no subscription quota: nothing to pace.
-          if (!msg.force && session.backend !== "custom") {
+          // With the guard switched off there is no verdict to wait for, so the
+          // usage read is skipped altogether.
+          if (!msg.force && session.backend !== "custom" && paceGuard) {
             const verdict = paceBlock(await getUsage(usageToken), Date.now());
             if (verdict.blocked) return send({ type: "pace-blocked", reason: verdict.reason, text });
             // The busy test above is now stale: a parked fire() (or another

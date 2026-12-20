@@ -3880,6 +3880,8 @@
     <div class="vm-hint" id="vmModelHint"></div>
     <label class="vm-check"><input type="checkbox" id="ledgerChk"><span>Shared ledger</span></label>
     <div class="vm-hint" id="vmLedgerHint"></div>
+    <label class="vm-check"><input type="checkbox" id="paceGuardChk"><span>Pace guard</span></label>
+    <div class="vm-hint" id="vmPaceHint"></div>
     <div class="vm-actions">
       <!-- The instance context every agent receives at spawn (src/instance-context.ts). -->
       <button class="vm-btn" id="instanceContextBtn" type="button" data-ico="compass" data-ico-size="13">Instance context…</button>
@@ -11479,6 +11481,7 @@
   const updChannelSel = document.getElementById("updChannelSel");
   const permModeSel = document.getElementById("permModeSel");
   const ledgerChk = document.getElementById("ledgerChk");
+  const paceGuardChk = document.getElementById("paceGuardChk");
   const restartAllBtn = document.getElementById("restartAllBtn");
 
   function verIsNewer(cand, cur) {
@@ -11590,6 +11593,12 @@
     document.getElementById("vmLedgerHint").textContent = m.ledgerEnabled
       ? "Agents verify a status before re-raising it. Toggling restarts all agents."
       : "Off — agents don't consult the shared ledger. Toggling restarts all agents.";
+    // Absent (an older server) reads as on: the guard predates the switch.
+    const paceOn = m.paceGuard !== false;
+    paceGuardChk.checked = paceOn;
+    document.getElementById("vmPaceHint").textContent = paceOn
+      ? "Above the ideal quota pace, a message asks for confirmation and auto-retries wait."
+      : "Off — messages are never held back for quota pace. The gauges still show usage.";
   }
 
   // ── Claude account + token expiry (version menu) ──────────────────────────
@@ -12003,6 +12012,22 @@
       if (!r.ok) throw new Error("refused");
     } catch {
       ledgerChk.checked = !enabled; // revert on failure
+    }
+  });
+  paceGuardChk.addEventListener("change", async () => {
+    const enabled = paceGuardChk.checked;
+    try {
+      const r = await fetch("/pace-guard", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled }),
+      });
+      if (!r.ok) throw new Error("refused");
+      // Drop a stale verdict now rather than at the next /usage poll, or the
+      // very next send would still ask for confirmation.
+      if (!enabled) { paceBlocked = false; paceReason = null; }
+    } catch {
+      paceGuardChk.checked = !enabled; // revert on failure
     }
   });
   $("defModelSel").addEventListener("change", async () => {
@@ -18013,12 +18038,12 @@
   /** True once we KNOW the caller is not an admin (unknown → false: the server decides). */
   function notAdmin() { return !!me && me.role !== "admin"; }
   // Instance-wide settings are admin-only on the server (auto-update, release
-  // channel, permission mode, shared ledger, restart all, the Claude sign-in,
-  // the cockpit's name/theme, the tweak agent). A member sees them disabled with
+  // channel, permission mode, shared ledger, pace guard, restart all, the Claude
+  // sign-in, the cockpit's name/theme, the tweak agent). A member sees them disabled with
   // the reason, rather than a control that silently snaps back.
   function applyAdminOnlyControls(amAdmin) {
     const why = amAdmin ? "" : "Admin only";
-    for (const id of ["autoUpdateChk", "updChannelSel", "permModeSel", "ledgerChk", "restartAllBtn", "reloginBtn", "sttModelSel", "sttLangSel"]) {
+    for (const id of ["autoUpdateChk", "updChannelSel", "permModeSel", "ledgerChk", "paceGuardChk", "restartAllBtn", "reloginBtn", "sttModelSel", "sttLangSel"]) {
       const el = $(id);
       if (!el) continue;
       el.disabled = !amAdmin;

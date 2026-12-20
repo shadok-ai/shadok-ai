@@ -143,3 +143,10 @@ test("paceBlock: a missing resetsAt never blocks", () => {
   const v = paceBlock(usage(null, { usedPercentage: 99, resetsAt: null }), NOW);
   assert.equal(v.blocked, false);
 });
+
+test("paceBlock: a switched-off guard never blocks, even far above pace", () => {
+  // Same overrun the "highest ratio" test blocks on, with the instance switch off.
+  const u = usage(win(15, 17_700), win(55, 6 * 86_400));
+  assert.equal(paceBlock(u, NOW).blocked, true);
+  assert.deepEqual(paceBlock(u, NOW, false), { blocked: false, reason: null });
+});
