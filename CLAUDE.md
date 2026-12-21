@@ -17,9 +17,9 @@ and the invariants it cites.**
 ## What shadok-ai is
 
 A **web cockpit that drives multiple real Claude Code TUI sessions in
-parallel**. Each "channel" in the UI is one `claude` process. It runs on the
-user's **Claude subscription** (not the API), via a pseudo-terminal or tmux —
-so it's Claude Code piloting Claude Code, with a browser chat on top.
+parallel**. By default each channel runs one `claude` process on the
+user's **Claude subscription** via a pseudo-terminal or tmux.
+An operator can also enable [Codex agents](docs/architecture.md#codex-agents).
 
 It largely **built itself** (agents in git worktrees). See `docs/architecture.md`
 for the deep dive; `docs/superpowers/specs/*` for per-feature design specs.
@@ -118,6 +118,8 @@ A quick per-file index. The FULL responsibility of each file — the war stories
 | `src/claude-bin.ts` | Makes sure a RUNNABLE `claude` is there before every spawn, and says which binary that is. |
 | `src/node-pty-fix.ts` | The OTHER `posix_spawnp failed`: node-pty's prebuilt `spawn-helper` must be `chmod +x` to run. |
 | `src/tmux.ts` | `TmuxPilot` — same interface as `PtyPilot`, but runs `claude` in a detached tmux session (`sk-<sessionId>`). |
+| `src/codex/pilot.ts`, `src/codex/pane.ts` | Codex engine checks, tmux transport and transcript adapter. See [Codex agents](docs/architecture.md#codex-agents). |
+| `src/codex/worker.ts`, `src/codex/app-server.ts`, `src/codex/protocol.ts` | Optional Unix socket worker, Codex stdio client and bounded message framing. |
 | `src/tmux-install.ts` | Auto-installs tmux at boot when it's missing, so the durable transport is the default without setup (node-pty agents die on every auto-update). |
 | `src/tail.ts` | Tails a session's `.jsonl` transcript → streams assistant text/tool_use/tool_result + token usage. |
 | `src/extract.ts` | Parse the transcript / screen: `loadHistory`, `detectDialog`, `listSessions`, `findSessionId`, `transcriptFilePath` (the shared `<id>.jsonl` resolver, reused by `GET /download`). `detectDialog` reads NUMBERED options first and, only when none carries a cursor, a BARE `❯ Label` group (`bareGroup`) — gated on the TUI's own `Enter to confirm` footer and taken bottom-most, because without that evidence an agent writing a line beginning with `❯` would publish an invented question to the chat. See invariant 23. |
@@ -472,6 +474,7 @@ The FULL text — every war story, every "measured on …", the reason each rule
 - **87.** A program the operator configures to run on a stranger's behalf runs as THAT STRANGER's Unix user, with what their agent gets and nothing more — never as the server, which is root wherever an external group exists. The first-run script's success is its EXIT CODE (a cron guard's is not: invariant 16), a failure leaves no agent AND no account, the debt is written to disk with the mint, not kept in memory, and a key handed to such a program is boxed to its one agent for as long as it runs. `docs/invariants.md`.
 - **88.** A version number a remote service checks is not configuration, it is a THIRD PARTY's current state — read it from that service, on every attempt, never from anything pinned. WhatsApp refuses a WhatsApp Web build it no longer accepts with a `405`, on every connect and on a fresh pairing too: when it dropped the build the library bundles (2026-12-01), two live instances lost their link five minutes apart, on different numbers, and no attempt could ever have succeeded again — while the session, the credentials, the network and the library were all fine. Both of the library's own answers were the refused number, so `waWebVersion` reads the build from WhatsApp's own `sw.js` at every connect, never cached, falling back to the library's own on any failure and always SAYING so; `405` stays in the retried family, since the retry is what picks up the build that works. And a close that changes no phase is now logged with its reason: ten hours of refusals had left no trace but the sends that timed out. · [detail](docs/invariants.md#inv-90)
 - **89.** A flag on the command line is not what the model sees: Claude Code records a conversation's system prompt and replays the RECORD on every `--resume` until compaction, so a changed role, instance context or pilot prompt never reached a restarted agent while `/proc/<pid>/cmdline` showed the new text — and every "reload to apply" of a prompt change was a silent no-op. A resume whose record lacks our text passes `--system-prompt-snapshot off` (`src/prompt-snapshot.ts`), derived from the transcript each time. · [detail](docs/invariants.md#inv-91)
+- **90.** The server binds an agent to its engine at creation. A profile name or a reconnect cannot switch it. · [detail](docs/invariants.md#inv-92)
 
 ## Conventions
 

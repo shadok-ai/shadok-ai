@@ -3301,3 +3301,15 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
     start on an unknown option. Reading the transcript is the server reading a
     file in the agent's writable HOME, so it opens regular files only and reads
     a bounded tail.
+
+<a id="inv-92"></a>
+
+90. **A channel keeps the engine it was born with.** A Claude profile can be
+    called `Codex`. Dispatching on that string would silently reroute its prompts
+    and skip its guardrails. Only the server writes `Channel.engine`. A client
+    PUT can neither create the field nor erase it. Resolve the saved engine
+    before Claude sign-in, on a fresh WebSocket as well as a reattach. Refuse
+    a change on resume and fail closed if the worker has been disabled.
+    Keep the [Codex transcript tree](architecture.md#codex-agents) separate
+    so Claude's `continue` cannot select it. Even a full session id recovered
+    without its row must never let a Claude pilot adopt a Codex pane.

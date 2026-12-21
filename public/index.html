@@ -4235,7 +4235,15 @@
       <button id="setupClose" title="Close">✕</button>
     </div>
     <div class="modal-body">
-          <p class="sec-note">A real Claude Code session — not a wrapper around an API. Open as many as you like and let them work side by side.</p>
+        <p class="sec-note" id="claudeIntro">A real Claude Code session — not a wrapper around an API. Open as many as you like and let them work side by side.</p>
+        <div class="field" id="engineField" hidden>
+          <span class="label">Engine</span>
+          <div class="radio-row" role="radiogroup" aria-label="Agent engine">
+            <label><input type="radio" name="engine" id="claudeEngine" checked> Claude Code</label>
+            <label><input type="radio" name="engine" id="codexEngine"> OpenAI Codex</label>
+          </div>
+          <span class="check-hint" id="codexNote" hidden>Codex uses the worker’s account and default model. It can edit workspace files and send prompts and project context to OpenAI.</span>
+        </div>
         <div class="field" id="profileField">
           <div class="field-head">
             <span class="label">Which agent?</span>
@@ -5812,6 +5820,10 @@
     .then((r) => r.json())
     .then((d) => {
       serverCwd = d.cwd || "";
+      if (d.codex) {
+        $("engineField").hidden = false;
+        $("claudeIntro").hidden = true;
+      }
       instanceKey = d.instanceKey || "";
       if (!$("setupOverlay").hidden && !$("cwdInput").value) $("cwdInput").value = serverCwd || "";
     })
@@ -5933,6 +5945,7 @@
     const name = t.customName ? t.nameEl.textContent : "";
     title.textContent = window.spawnLoaderTitle ? window.spawnLoaderTitle(name) : "Your agent is waking up…";
     box.append(sk, title);
+    if (t.engine === "codex") return box;
     if (window.SPAWN_HINT) {
       const hint = document.createElement("p");
       hint.className = "es-hint";
@@ -6770,9 +6783,9 @@
     const head = document.createElement("div");
     head.className = "tm-head";
     const who = document.createElement("b");
-    who.textContent = tab.profile || "No profile";
+    who.textContent = tab.engine === "codex" ? "OpenAI Codex" : tab.profile || "No profile";
     head.append(menuIcon("profile", 12), who);
-    if (!tab.profile) head.title = "Spawned without a profile — no role, no extra guardrails";
+    if (!tab.profile && tab.engine !== "codex") head.title = "Spawned without a profile — no role, no extra guardrails";
     // Profile changed but not applied yet: say so, or the header would lie about
     // what is actually running.
     if (tab.sessionId && (tab.appliedProfile ?? null) !== (tab.profile ?? null)) {
@@ -6788,7 +6801,7 @@
     // the line to "set → actual (last message)" in place (the same datum the
     // Stats panel shows, surfaced here so it is one click closer).
     if (tab.sessionId) {
-      const setLabel = modelLabel(tab.model);
+      const setLabel = tab.engine === "codex" ? "Codex default" : modelLabel(tab.model);
       const ms = menuSub("model", setLabel);
       head.appendChild(ms);
       lastRunModel(tab).then((ran) => {
@@ -6821,10 +6834,12 @@
     // restart, schedule or link (the creation box carries the profile).
     const live = !!tab.sessionId;
     const identity = [], wakes = [], speaks = [], look = [], session = [], end = [];
-    if (live) {
+    if (live && tab.engine !== "codex") {
       identity.push({ icon: "profile", label: "Change profile…", run: () => openProfileSwitcher(tab) });
       identity.push({ icon: "model", label: "Change model…", run: () => openModelSubmenu(tab) });
       identity.push({ icon: "effort", label: "Thinking effort…", run: () => openEffortSubmenu(tab) });
+    }
+    if (live) {
       // Scheduled prompts (crons) for this agent — the panel targets the active
       // channel, so switch to it first (this menu can be opened on any tab).
       wakes.push({ icon: "schedule", label: "Schedule…", run: () => { activate(tab); $("cronOverlay").hidden = false; renderCrons(); } });
@@ -8628,6 +8643,7 @@
         // Identity + schedules: the server is their source (the profile is
         // server-owned, the crons only live there). Re-applied on every pass, so
         // a cron created from Telegram lights the ⏰ here within 4 s.
+        t.engine = c.engine;
         t.profile = c.profile || null;
         // Server-owned like `profile`: who this agent reports to must survive a
         // reload, or the menu would offer to attach an agent that already is.
@@ -8672,6 +8688,7 @@
         nt.syncedFolder = nt.folder;
         nt.draft = savedDrafts[c.sessionId] || "";
         if (c.branch) nt.branch = c.branch;
+        nt.engine = c.engine;
         nt.profile = c.profile || null;
         nt.parent = c.parent || null;
         // A tweak channel born elsewhere (another device, Telegram) takes its
@@ -10184,6 +10201,7 @@
    * fall back to a row of buttons below, so none is ever lost.
    */
   function decorateBang(tab, bubble, text) {
+    if (tab.engine === "codex") return;
     const cmds = window.bangCommands(text);
     if (!cmds.length || !bubble) return;
     const allowed = new Set(cmds);
@@ -10235,6 +10253,7 @@
    * inline span of its own (a fenced `export X=…`) falls back to a row below.
    */
   function decorateEnvAsks(tab, bubble, text) {
+    if (tab.engine === "codex") return;
     const names = window.envVarAsks(text);
     if (!names.length || !bubble) return;
     const placed = new Set();
@@ -10971,6 +10990,7 @@
     if (t.roomId) return openRoomLink(t);
     t.cwd = msg.cwd || "(server directory)";
     if (!t.customName) t.nameEl.textContent = basename(msg.cwd || "") || "agent " + t.id;
+    if (msg.engine) t.engine = msg.engine;
     t.launchMsg = msg;      // remembered so a dropped link can reconnect
     // The "mirror" choice travels in the launch message: the server records it
     // at `ready`. The TAB must know it too, otherwise the first
@@ -11282,6 +11302,7 @@
     // into the base directory. So we reassert the default: a NEW session, an
     // isolated worktree, from the base.
     const newRadio = document.querySelector('input[name="mode"][value="new"]');
+    $("claudeEngine").checked = true;
     newRadio.checked = true;
     newRadio.dispatchEvent(new Event("change")); // re-enables worktree/profile, hides resume
     $("worktreeInput").checked = true;
@@ -11424,6 +11445,17 @@
   }
   document.addEventListener("shadok-bridge-ready", renderModelRow);
 
+  function syncEngineChoice() {
+    const isNew = document.querySelector('input[name="mode"]:checked').value === "new";
+    const codex = isNew && $("codexEngine").checked;
+    $("engineField").classList.toggle("na", !isNew);
+    $("claudeEngine").disabled = $("codexEngine").disabled = !isNew;
+    $("profileField").hidden = $("modelField").hidden = codex;
+    $("codexNote").hidden = !codex;
+    refreshDefaultName();
+  }
+  document.querySelectorAll('input[name="engine"]').forEach(r => r.addEventListener("change", syncEngineChoice));
+
   function startNewAgent() {
     const cwd = $("cwdInput").value.trim();
     const mode = document.querySelector('input[name="mode"]:checked').value;
@@ -11434,14 +11466,16 @@
       if (!msg.resume) return alert("Enter a session id.");
     }
     if (mode === "new" && $("worktreeInput").checked) msg.worktree = true;
-    if (mode === "new" && selectedProfile) msg.profile = selectedProfile;
+    const codex = mode === "new" && $("codexEngine").checked;
+    if (codex) msg.engine = "codex";
+    else if (mode === "new" && selectedProfile) msg.profile = selectedProfile;
     // Omitted entirely when the default is chosen — `composeModel` returns null
     // — so the start message is byte-for-byte what it was before the picker.
-    const model = mode === "new" ? window.composeModel(selectedModel, $("longCtxInput").checked) : null;
+    const model = mode === "new" && !codex ? window.composeModel(selectedModel, $("longCtxInput").checked) : null;
     if (model) msg.model = model;
     msg.mirror = $("mirrorInput").checked;
     localStorage.setItem("cp.cwd", cwd);
-    if (mode === "new") {
+    if (mode === "new" && !codex) {
       localStorage.setItem("cp.profile", selectedProfile);
       if (cwd) localStorage.setItem("cp.profile:" + cwd, selectedProfile);
     }
@@ -12471,6 +12505,7 @@
       case "profile":
         // The desired / in-force pair. Broadcast to EVERY client: changing the
         // profile from one tab updates the others with no reload.
+        t.engine = msg.engine;
         t.profile = msg.profile;
         t.appliedProfile = msg.applied;
         // The model this agent runs on (shown / changed in the agent menu).
@@ -12846,6 +12881,7 @@
       // so offering to change the model there would promise something the
       // registry overrules a moment later (invariant 1).
       $("modelField").classList.toggle("na", !isNew);
+      syncEngineChoice();
       if (mode === "resume") refreshSessionList();
     })
   );
@@ -13070,7 +13106,7 @@
     if (t.status !== "ready") return;
     // Checked here so nothing is optimistically rendered before the server
     // refuses. The server re-checks anyway — it is the authority.
-    if (paceBlocked) return renderPaceConfirm(t, text, paceReason);
+    if (paceBlocked && t.engine !== "codex") return renderPaceConfirm(t, text, paceReason);
     submitPrompt(t, text);
   });
 
@@ -17085,7 +17121,8 @@
     body.appendChild(facEl("h3", { text: "Environment" }));
     body.appendChild(row("Directory", t.cwd || "—"));
     if (t.branch) body.appendChild(row("Branch", t.branch));
-    body.appendChild(row("Profile", t.profile || "none"));
+    if (t.engine === "codex") body.appendChild(row("Engine", "OpenAI Codex"));
+    else body.appendChild(row("Profile", t.profile || "none"));
     body.appendChild(row("Session", sid.slice(0, 8), sid));
     body.appendChild(facEl("div", { class: "ip-sep" }));
     // Skills it has, most used first.
@@ -17771,7 +17808,8 @@
   function defaultAgentNameNow() {
     // Guard aligned with the other uses of the ESM bridge (see invariant 10): if
     // the module is not there yet, an empty name beats an exception.
-    return window.defaultAgentName ? window.defaultAgentName(selectedProfile, $("cwdInput").value) : "";
+    const role = $("codexEngine").checked && !$("codexEngine").disabled ? "Codex" : selectedProfile;
+    return window.defaultAgentName ? window.defaultAgentName(role, $("cwdInput").value) : "";
   }
 
   /** Puts the default back in the field, unless the user already wrote one. */
@@ -20374,6 +20412,7 @@
         // their message was lost and retype it.
         t.draft = savedDrafts[s.sessionId] || "";
         if (s.branch) t.branch = s.branch;
+        t.engine = s.engine;
         t.profile = s.profile || null;
         // On reload, the tweak channel finds its bottom slot again.
         if (t.profile === "Shadok-Tweak" && !tweakTab()) markTweakTab(t);

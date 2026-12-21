@@ -81,6 +81,52 @@ via `makePilot()`.
 
 `SHADOK_TMUX=0` forces node-pty.
 
+## Codex agents
+
+The optional engine reuses the tmux lifecycle and JSONL readers. See the
+[operator guide](../README.md#running-a-codex-agent-optional) and
+[design](superpowers/specs/2026-12-21-codex-design.md).
+
+```
+browser → /ws → CodexPilot → tmux pane → worker → codex app-server
+                 local socket     │      private socket      stdio
+                                  ↓
+                            JSONL → tail → chat
+```
+
+An admin browser can start a Codex channel when the deployment is
+mono-tenant, tmux is active and `SHADOK_CODEX_SOCKET` points to a Unix
+socket owned by this user with no group or other permissions. An existing
+channel can also resume through the authenticated Telegram bridge or an
+internal drive. Guests, peers and agent principals cannot select the engine.
+The channel keeps its original engine even if a client replays the launch
+payload or the operator turns the integration off (invariant 90).
+
+`makePilot` selects the adapter before Claude credentials, pre-prompts,
+plugins or profiles are assembled. `CodexPilot` inherits tmux adoption,
+exit handling and screen polling. It delivers each prompt to a private
+socket under `~/.shadok-ai/codex/`. The pane acknowledges acceptance and
+shows only fixed working and idle text. Escape or Ctrl-C sends an interrupt.
+It can finish a turn while the cockpit is down.
+
+The worker accepts one turn per connection. It validates the channel UUID
+and resolves the working directory against real paths supplied by the
+operator. It owns the CLI environment and the channel-to-thread mapping
+under `$CODEX_HOME/shadok-ai/` (default `~/.codex/shadok-ai/`). It starts
+one [app-server](https://developers.openai.com/codex/app-server/) per turn,
+uses `thread/start` or `thread/resume` followed by `turn/start`, and closes
+the process on completion. This trades startup time for zero idle CLI
+processes. Closing the pane cancels its request. A worker crash ends the
+turn with a visible message. Retrying is a human decision because a command
+may already have run.
+
+Only assistant messages and compact shell/file statuses cross back to the
+pane. The pane writes those and the user's prompts to the existing transcript
+format under a dedicated home, outside Claude's project discovery. Worker
+thread IDs stay on the worker. A local `.bound` marker means the next turn
+must resume an existing thread. A missing binding fails visibly. Neither
+side deletes the other's history on stop.
+
 ## Interactive terminal (experimental, tmux only)
 
 The engine room mirrors `screen()` — a *rendered snapshot*, polled every 300 ms.
@@ -2047,6 +2093,7 @@ and are never touched.
 
 - **Transcripts**: Claude Code's own `~/.claude/projects/<encoded-cwd>/<id>.jsonl`.
   History and streaming both read these. Keyed by cwd — see invariant #1.
+  [Codex agents](#codex-agents) use the same layout under `~/.shadok-ai/codex/`.
 - **Channel + group lists**: `~/.shadok-ai/channels/<encoded server cwd>.json`
   and `…-groups.json` (`{id, name, icon, collapsed}`, in display order), via
   `src/channels.ts`. Since the Teams layout (2026-10-29) the desktop shows every
@@ -3872,6 +3919,8 @@ The per-file index with every war story and invariant citation. `CLAUDE.md` carr
 | `src/claude-bin.ts` | Makes sure a RUNNABLE `claude` is there before every spawn, and says which binary that is. On a fresh machine the bare `pty.spawn("claude")` threw an opaque `posix_spawnp failed`; `resolveBin` looks it up on PATH and `ensureClaude` installs `@anthropic-ai/claude-code` ONCE on demand (`ensureClaudeOnce` in `server.ts`, single-flight), falling back to a clear "install it manually + sign in" message. The one-time Claude sign-in is the user's own — no install forces it. Since the split packaging, "a file named claude that is executable" is NOT "a claude that works": `classifyBin` recognises the npm placeholder, `findClaudeBin` falls back to the native binary behind it, and `claudeCommand` is the ONE answer to "which binary do we spawn" — the pilots, the auth probe, the sign-in and the version probe all go through it. See invariant 32. It also never installs over Claude Code's own self-update: `claudeInstallInProgress` spots npm's reify directory and `ensureClaude` waits for it (bounded), then looks again after a failed install before calling the CLI missing. The reverse case — a reify directory an install ABANDONED (killed mid-way) — made every later install die on ENOTEMPTY for ever, the launcher stuck as the placeholder and every agent down until a person deleted it: `installClaudeCli` (`server.ts`, behind both the on-demand install and `POST /claude-update`) now, after a FAILED install only, removes the reify directories older than the bound `rewriteInProgress` treats as live (`abandonedReifyDirs` / `clearAbandonedClaudeReify`) and retries once. Pure cores (`classifyBin`, `platformPkg`, `nativeBinCandidates`, `findClaudeBin`, `findClaudeBinWithRetry`, `rewriteInProgress`, `abandonedReifyDirs`, `globalScopeDirs`) tested; the placeholder is also read off a real file on disk. |
 | `src/node-pty-fix.ts` | The OTHER `posix_spawnp failed`: node-pty's prebuilt `spawn-helper` must be `chmod +x` to run. The package `postinstall` does that, but via a RELATIVE path that only holds for a dev checkout; installed as a dependency (npx / managed `~/.shadok-ai/app`) node-pty is **hoisted** to the parent `node_modules` and the chmod silently misses — so a colleague's very first agent died with `posix_spawnp` even though `claude` was fine. `ensureSpawnHelperExecutable` (called at boot in `server.ts`) chmods it from node-pty's REAL location, resolved at runtime — every install layout. `spawnHelperPaths` is pure, tested; the real chmod is covered end-to-end. |
 | `src/tmux.ts` | `TmuxPilot` — same interface as `PtyPilot`, but runs `claude` in a **detached tmux session** (`sk-<sessionId>`). **Survives server restart** (reattaches). Default transport when tmux is present. A spawn goes through `launcherScript`: secrets and prompts are written to a private one-shot script and the tmux command is just `sh <script>`, never the values themselves; `tmuxErrorMessage` keeps any tmux failure down to the subcommand and tmux's own complaint. Both pure and tested — the script is RUN by the tests. See invariant 36. |
+| `src/codex/pilot.ts`, `src/codex/pane.ts` | Codex engine checks, tmux transport and transcript adapter. See [Codex agents](#codex-agents). |
+| `src/codex/worker.ts`, `src/codex/app-server.ts`, `src/codex/protocol.ts` | Optional Unix socket worker, Codex stdio client and bounded message framing. |
 | `src/tmux-install.ts` | Auto-installs tmux at boot when it's missing, so the durable transport is the default without setup (node-pty agents die on every auto-update). `tmuxInstallCommand` (pure, tested) picks the package manager — `brew` on macOS (no root), `apt-get`/`apk`/`dnf`/`yum`/`pacman` on Linux (root, else non-interactive `sudo`). `ensureTmux` runs it best-effort and NEVER blocks the boot: on failure it stays on node-pty with a clear message. The boot caller (`server.ts`) flips the `let USE_TMUX` on once the install lands, so the same process picks tmux up. `SHADOK_TMUX=0` skips it. |
 | `src/tail.ts` | Tails a session's `.jsonl` transcript → streams assistant text/tool_use/tool_result + token usage. **This is the source of truth for content**, not the screen. Also emits a `silent` event where such a block is dropped — dropping it without a trace made the parent-notification guard UNREACHABLE (`notifyParent` reads the last STREAMED block, and that one never became one), so a quiet child still woke its parent: empty, or carrying a stray earlier thought. Also owns `isNothingToShow` — a text block that is *only* `NOTHING TO SHOW` is dropped (a cron with no signal must be able to stay silent), and so is one that OPENS with the upper-case sentinel as a preface (`NOTHING TO SHOW for X: <why>` — the agent decided to stay silent, then justified it); the twin filters live in `loadHistory` and the web live preview. `stripTrailingNothingToShow` is the near-miss companion: a real answer that ends with the sentinel as a sign-off line keeps the answer but loses the trailing marker — END only, a mid-message sentinel stays (invariant 2). A `text` event carries `afterInternal` when a HIDDEN block (a skipped `thinking`, or a dropped `NOTHING TO SHOW`) separated it from the previous visible one, so the client keeps its speaker label instead of gluing "text · &lt;think&gt; · text" into one wordless run under a single label. The SAME boundary is needed one level up, between TURNS: a hidden USER prompt (a `cron` fire or a parent notification) is dropped, so the answer it triggered would stream/replay adjacent to the previous turn and merge under one label (a daily report gluing onto an unrelated earlier answer). `loadHistory` sets `HistoryTurn.afterInternal` on that turn (and stops merging it), and live the server flags it via `Live.gapBeforeNextText` (set when a `cron`-origin prompt is submitted un-echoed, consumed by the next streamed text) — both surface as the client's `.after-gap`. The path re-resolution that follows a MOVED transcript is paced by `resolveStep` (pure, tested): never while the file grows, the old ~1s cadence while it is missing, exponential backoff capped at ~10s while it is silent — see invariant 38. `resumeOrStartArgs` (pure, tested) is applied in `createSession`: a `--resume` whose transcript exists nowhere becomes `--session-id` under the same id. Claude Code writes the `.jsonl` only at the first prompt, so an agent spawned and never spoken to has none, and `claude --resume` on it exits at once ("No conversation found") — every reopen then failed and the agent stayed dead for good (seen on a Tweak agent opened and left). The restart path already made the same choice (`hasTranscript`). `isSyntheticPlaceholder` drops, in the live tail AND in `loadHistory`, the assistant message Claude Code writes ITSELF on a resume after a cut-off turn (`model: "<synthetic>"`, only text `No response requested.`) — it showed in the chat as if the agent had said it. Other `<synthetic>` messages (API errors) stay. |
 | `src/extract.ts` | Parse the transcript / screen: `loadHistory`, `detectDialog`, `listSessions`, `findSessionId`, `transcriptFilePath` (the shared `<id>.jsonl` resolver, reused by `GET /download`). `loadHistory` also emits a `file` turn for a `SendUserFile` so a delivered file's card survives a reload (other tool blocks are dropped as noise). It flags a **compaction summary** (`isCompactSummary` on the .jsonl line — the long "This session is being continued…" block Claude Code writes on compaction) with `HistoryTurn.compaction`, so the client folds it into a collapsible box (`addCompactionCard`) instead of a full-width bubble that buries the chat; the text is kept whole, only hidden. The LIVE tail never emits it (its content is a bare string, not a block array), so compaction shows only on replay — which is where the user sees it. `detectDialog` reads the question by walking UP from the first option and stopping at décor — `FRAME_LINE`, a line that STARTS with a frame, rule or marker character. That class carries the whole family of box-drawing dashes (`╌╍┄┅┈┉`), not the one a release happened to use; see invariant 2. `detectDialog` also returns the box's `body` — the text above the question that a person judges a permission prompt by (see invariant 43). Pinned against five real 100-column screens in `test/fixtures/dialogs/`. |
@@ -4009,6 +4058,7 @@ editor. The editor's prompt panel mirrors a background Skillsmith tab through
 ## WebSocket protocol (`/ws`)
 
 **client → server:** `start` (cwd/resume/`since` — on a resume, the ids of the last message the tab already shows, so only what follows is sent back, see `history`/continue/worktree/branch/repo/profile/
+`engine` (optional `"codex"` on creation, owned by the registry on resume)/
 `parent` — who launched this agent; pilotctl puts its own `SHADOK_SESSION_ID`
 there, so the link needs no configuring. A refused link is DROPPED and logged,
 never fatal to the spawn: killing an agent over a bad link would be worse than an
@@ -4043,7 +4093,8 @@ the CLI itself would only warn and silently run at the default), `stop`
 `context`, `background` (`shells` + `monitors` — what the pane reports still running; live only, never stored, like the context percentage), `parent` (the parent channel changed — broadcast, so every tab follows),
 `profile` (the `{profile, applied}` pair — desired vs the one the running process
 actually carries; their gap is what the UI shows as "at next reload" — and it
-also carries `model`, the per-agent model the agent menu shows/changes),
+also carries `model`, the per-agent model the agent menu shows/changes, and
+`engine: "codex"` for Codex channels),
 `prompt-echo`, `prompt-id` (`msgId` + `text` — the transcript uuid of a prompt
 the server echoed before it was written, so the client can stamp that bubble for
 a link to it; `stream-text` carries its own `msgId`, a `history` turn `ids`),
@@ -4080,7 +4131,7 @@ the channel's schedules, for the tab's ⏰ — and a derived `closes`
 (`{schedules, webhooks}`, what closing it would delete, invariant 67) — never stored, see invariant 6; the
 PUT carries an `x-shadok-instance` header and is refused **409** on a mismatch
 with the server's own launch dir — invariant 35),
-`/defaults` (server cwd, plus `instanceKey`),
+`/defaults` (server cwd, `instanceKey` and optional `codex: true` for eligible admins),
 `/first-agent` (GET — `{pending, reason}`: is this instance's lead agent on its
 way? Polled by the page only while it has no tab, and faster while `pending`),
 `/title` (GET/PUT — the cockpit's per-launch-dir
