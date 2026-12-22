@@ -1931,7 +1931,9 @@
     flex-direction: column;
     gap: 10px;
   }
-  .turn.dialog .question { font-size: 14px; line-height: 1.5; }
+  /* pre-line: a multi-line question keeps its paragraphs (the context the agent
+     wrote above the actual question), while wrapped text still reflows. */
+  .turn.dialog .question { font-size: 14px; line-height: 1.5; white-space: pre-line; }
   /* The dialog box's body: paths and commands, kept as the TUI broke them,
      scrolled rather than allowed to push the buttons off screen. */
   .turn.dialog .dialog-body {

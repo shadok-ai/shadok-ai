@@ -65,6 +65,19 @@ Numbers are STABLE handles referenced across the codebase and docs ("see invaria
    labels came back entirely empty. Only a live probe (a throwaway interactive
    `claude` in tmux, asked for a `touch`) showed it. Never conclude "nothing
    moved" from a strings diff alone.
+   **2.1.355 did it again, on AskUserQuestion.** A question written over
+   several lines (the agent's context, a blank line, then the actual question)
+   is drawn behind an INDENTED `  │` gutter, and the header chip became words
+   (`Ask · Deploy`; a form's tab bar `Ask  Language ✔   Tests   Submit`, no
+   `☐`). Three rules each dropped a piece: the preview-column strip matched the
+   gutter at column 0 and blanked it, the question walk skipped `│` lines as
+   frames, and the chip was not décor — so the card's question read
+   `Ask · Deploy` and the context and the question never reached the web or
+   Telegram. Now a `│` block directly above the options IS the question
+   (paragraphs kept as `\n\n`, rendered with `white-space: pre-line`),
+   `QUESTION_CHROME` knows the word chip, the strip leaves a left-margin gutter
+   alone, and a form's multi-select `Next` row is treated like `Submit`.
+   Fixtures: `test/fixtures/dialogs/*-355.txt`, captured from a live agent.
 
 <a id="inv-3"></a>
 

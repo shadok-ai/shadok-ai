@@ -1,0 +1,22 @@
+● Earlier answer, kept so the box has transcript above it.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Deploy
+
+  │ We need a deployment target for a small web app. The budget is tight, around ten dollars a
+  │ month, and traffic should stay low for the first months. The team is two developers with no
+  │ dedicated ops person.
+  │
+  │ One constraint: the app keeps a small database on disk, so the host must offer persistent
+  │ storage.
+  │
+  │ Where should we deploy?
+  ❯ 1. Fly.io
+       Containers close to users, with persistent volumes and a small free allowance.
+    2. A VPS
+       A cheap server you fully control, but you handle updates, backups and TLS.
+    3. Vercel
+       Zero-config deploys from git, best for frontends; no persistent disk.
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

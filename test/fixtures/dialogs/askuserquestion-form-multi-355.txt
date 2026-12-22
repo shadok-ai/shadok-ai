@@ -1,0 +1,14 @@
+● Earlier answer, kept so the box has transcript above it.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Language ✔   Tests ✔   Submit
+
+  Which test style?
+  ❯ 1. [✔] Unit
+           Small, fast tests of individual functions in isolation.
+    2. [ ] Integration
+           Tests that exercise several components working together.
+    3. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

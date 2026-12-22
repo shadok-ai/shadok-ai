@@ -119,6 +119,38 @@ export function isResumeSummaryDialog(d: TuiDialog): boolean {
  */
 const FRAME_LINE = /^[─═╌╍┄┅┈┉╭╮╰╯│□⏺←→]/u;
 
+/**
+ * The header chip / tab bar of an AskUserQuestion box — furniture, never text.
+ * Up to 2.1.31x it was drawn with glyphs ("☐ Layout", "← ☐ Q1 ☐ Q2 ✔ Submit →");
+ * 2.1.355 draws it as words: "Ask · Database" for one question, "Ask  Language ✔
+ * Tests   Submit" for a form. The word form is matched on its exact shape
+ * (`Ask` then ` · ` or a run of spaces) so a question that merely starts with
+ * "Ask" stays a question.
+ */
+const QUESTION_CHROME = /[☐☒]|✔\s*Submit|^Ask(?: · |\s{2,})\S/u;
+
+/**
+ * A multi-line AskUserQuestion question, as Claude Code 2.1.355 draws it: every
+ * line behind a "│" gutter, a bare "│" between paragraphs. Paragraphs are kept
+ * ("\n\n" — the context the agent wrote before the actual question is the
+ * point of writing it that way), wrapped lines inside one are rejoined with a
+ * space.
+ */
+function gutterText(block: string[]): string {
+  const paras: string[] = [];
+  let cur: string[] = [];
+  for (const t of block) {
+    const text = t.replace(/^│\s?/, "").trim();
+    if (text) cur.push(text);
+    else if (cur.length) {
+      paras.push(cur.join(" "));
+      cur = [];
+    }
+  }
+  if (cur.length) paras.push(cur.join(" "));
+  return paras.join("\n\n");
+}
+
 /** One rendered dialog box's options, as scanned off the screen. Module-scoped
  *  so the numbered scan and the bare one (`bareGroup`) produce the same thing
  *  and share every line of the question walk below. */
@@ -138,10 +170,16 @@ interface Group {
 export function detectDialog(screen: string): TuiDialog | null {
   // AskUserQuestion can render a preview (chart, code…) in a right-hand column
   // on the SAME lines as the options. Strip that column — a run of ≥2 spaces
-  // followed by a box-drawing char — so option labels don't absorb it.
+  // followed by a box-drawing char — so option labels don't absorb it. Not at
+  // the left margin, though: since 2.1.355 a multi-line question sits behind an
+  // INDENTED "  │" gutter, and stripping from column 0 blanked those lines
+  // whole. A preview column never starts that far left (it sits right of the
+  // option list, whose labels are indented past the "❯ 1. " marker).
   const lines = screen
     .split("\n")
-    .map((l) => l.replace(/\s{2,}[│┌└├┐┘┤┬┴┼─╭╮╰╯].*$/u, "").replace(/\s+$/, ""));
+    .map((l) =>
+      l.replace(/\s{2,}[│┌└├┐┘┤┬┴┼─╭╮╰╯].*$/u, (m, at: number) => (at === 0 && /^\s{2,4}│/u.test(m) ? m : "")).replace(/\s+$/, ""),
+    );
   const optionRe = /^\s*(❯\s*)?(\d+)\.\s+(?:\[( |✔|✓|x)\]\s*)?(.+)$/;
   // Options are collected into contiguous GROUPS, one per rendered dialog box.
   // A previous, already-answered AskUserQuestion can still be visible in the
@@ -170,7 +208,7 @@ export function detectDialog(screen: string): TuiDialog | null {
     // line carries the ❯ any more, so without this the group read as a stale
     // scrollback dialog and the open question was announced as a finished
     // turn: it vanished from the chat while the terminal still showed it.
-    if (group && /^\s*❯\s*Submit\s*$/.test(lines[i])) {
+    if (group && /^\s*❯\s*(?:Submit|Next)\s*$/.test(lines[i])) {
       // Close the group as the plain "Submit" row does, so the "Chat about
       // this" below the rule stays out of it exactly as it does otherwise.
       group.hasSelector = true;
@@ -195,7 +233,9 @@ export function detectDialog(screen: string): TuiDialog | null {
       current &&
       /^\s{2,}\S/.test(lines[i]) &&
       !/Enter to /i.test(lines[i]) &&
-      !/^\s*Submit\s*$/.test(lines[i])
+      // "Next" is the same row inside a 2.1.355 form, where it moves on to
+      // the next question instead of opening the recap.
+      !/^\s*(?:Submit|Next)\s*$/.test(lines[i])
     ) {
       // Indented line under an option: the option's description.
       current.hint = (current.hint ? current.hint + " " : "") + lines[i].trim();
@@ -227,13 +267,30 @@ export function detectDialog(screen: string): TuiDialog | null {
   }
   const width = boxTop >= 0 ? [...lines[boxTop].trim()].length : 0;
 
+  // A "│"-gutter block sitting right above the options (blank lines aside) IS
+  // the question: a multi-line AskUserQuestion since 2.1.355, the safeguards
+  // form before it. The plain walk below skips gutter lines as frames, so it
+  // walked past the whole question and returned the "Ask · <header>" chip
+  // above it — the context AND the question vanished from the card.
+  let lastAbove = firstOptionLine - 1;
+  while (lastAbove > boxTop && lines[lastAbove].trim() === "") lastAbove--;
+  if (lastAbove > boxTop && lines[lastAbove].trim().startsWith("│")) {
+    let start = lastAbove;
+    while (start - 1 > boxTop && lines[start - 1].trim().startsWith("│")) start--;
+    const question = gutterText(lines.slice(start, lastAbove + 1).map((l) => l.trim()));
+    if (question) {
+      const body = boxTop >= 0 ? dialogBody(lines.slice(boxTop + 1, start), width) : "";
+      return { question, options, multi, ...(body ? { body } : {}) };
+    }
+  }
+
   // The question: the text lines right above the first option (skipping
-  // frames, separators and the "← ☐ … ✔ Submit →" tab bar).
+  // frames, separators and the tab bar / header chip).
   const questionLines: string[] = [];
   let questionStart = firstOptionLine;
   for (let i = firstOptionLine - 1; i > boxTop; i--) {
     const t = lines[i].trim();
-    if (t === "" || FRAME_LINE.test(t) || /[☐☒]|✔\s*Submit/.test(t)) {
+    if (t === "" || FRAME_LINE.test(t) || QUESTION_CHROME.test(t)) {
       if (questionLines.length) break;
       continue;
     }
@@ -353,7 +410,7 @@ function bareGroup(lines: readonly string[]): Group | null {
  *  (which, inside the box, PREFIXES content), the tab bar, and an
  *  AskUserQuestion header chip ("☐ Layout"). */
 function isBodyChrome(t: string): boolean {
-  return (!t.startsWith("│") && FRAME_LINE.test(t)) || /[☐☒]|✔\s*Submit/.test(t);
+  return (!t.startsWith("│") && FRAME_LINE.test(t)) || QUESTION_CHROME.test(t);
 }
 
 /**

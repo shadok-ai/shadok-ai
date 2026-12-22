@@ -1,0 +1,15 @@
+● Earlier answer, kept so the box has transcript above it.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Language   Tests   Submit
+
+  │ We are starting a small command-line tool and need to pick its implementation language.
+  │
+  │ Which language?
+  ❯ 1. Go
+       Simple, fast to compile, easy single-binary distribution.
+    2. Rust
+       Memory-safe and very fast, with a steeper learning curve.
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

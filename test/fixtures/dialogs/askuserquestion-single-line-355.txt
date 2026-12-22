@@ -1,0 +1,15 @@
+● Earlier answer, kept so the box has transcript above it.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Database
+
+  Which database do you prefer for the small side project?
+  ❯ 1. Postgres
+       Full-featured open-source server with strong SQL support and JSON columns.
+    2. SQLite
+       Embedded single-file database with no server to install or run.
+    3. MySQL
+       Widely hosted server database, simple to run and well documented.
+    4. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
