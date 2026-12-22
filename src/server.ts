@@ -151,6 +151,7 @@ import {
 } from "./preprompt.js";
 import { ensureSpawnHelperExecutable } from "./node-pty-fix.js";
 import { TmuxPilot, tmuxAvailable, tmuxHasSession, tmuxKillSession, tmuxPaneCwd, tmuxSessionCreated } from "./tmux.js";
+import { CodexPilot, codexHome, codexRefusal, codexWorker, hasCodexState } from "./codex/pilot.js";
 import { scanUsageSamples, scanUsageSamplesAsync, subagentDirFor, sessionFilePath, resumeOrStartArgs, tailSession, clearTailPos, seedTailPos, isNothingToShow, newestTranscriptById, type TokenUsage } from "./tail.js";
 import { windowStats, latestModel, type MsgSample, type TokenStats } from "./token-stats.js";
 import { strandedWorktreePlan, type WorktreeRelocation } from "./worktree-relocate.js";
@@ -3253,11 +3254,12 @@ app.get("/recover", (req, res) => {
   res.json(list.filter((s) => canSeeSession(s.sessionId, chans, groups, recViewer)));
 });
 // Server-side defaults (the launch directory pre-fills the working dir field).
-app.get("/defaults", (_req, res) => {
+app.get("/defaults", (req, res) => {
   // instanceKey namespaces the client's localStorage channel cache by launch
   // dir, so two cockpits on the same origin (same port, sequentially) never
   // share it. One source of truth with the server's own per-dir keying.
-  res.json({ cwd: process.cwd(), instanceKey: instanceKey() });
+  const codex = !!codexWorker(DEPLOYMENT_MODE, USE_TMUX) && currentAccount(req)?.role === "admin" && !peerName(req);
+  res.json({ cwd: process.cwd(), instanceKey: instanceKey(), ...(codex ? { codex } : {}) });
 });
 // Is the instance's lead agent on its way? A page with no channel cannot tell
 // "one is being born" from "you closed your last tab" — both are zero channels
@@ -4200,7 +4202,7 @@ app.get("/channels/glance", async (req, res) => {
       const live = sessions.get(ch.sessionId);
       const home = live ? live.transcriptHome : channelStateHome(ch);
       const g = await glanceFile(sessionFilePath(ch.cwd, ch.sessionId, home));
-      const pct =
+      const pct = ch.engine === "codex" ? null :
         live && !live.pilot.hasExited && live.contextPct !== null
           ? live.contextPct
           : pctFromUsage(g.usage ?? undefined, assumedContextWindow(ch.profile, ch.model, ch.group ?? null));
@@ -5047,6 +5049,7 @@ function agentSecretNames(
 function channelStateHome(chan: Channel): string {
   const live = sessions.get(chan.sessionId);
   if (live) return live.transcriptHome;
+  if (chan.engine === "codex") return codexHome;
   if (DEPLOYMENT_MODE !== "multi-tenant") return os.homedir();
   const g = chan.group ? loadGroups().find((x) => x.id === chan.group) : null;
   // The conversation comes off the channel's own binding, so an external
@@ -11129,6 +11132,7 @@ type ClientMessage =
   | { type: "ping" }
   | {
       type: "start";
+      engine?: "codex";
       /** NEW agent only: the target group; honoured iff the caller can see it. */
       group?: string;
       /**
@@ -12002,7 +12006,14 @@ function makePilot(
    * group. Null on every other spawn, which keeps them byte-for-byte as before.
    */
   conversation?: string | null,
+  engine?: "codex",
 ): Pilot {
+  if (engine === "codex") {
+    const worker = codexWorker(DEPLOYMENT_MODE, USE_TMUX);
+    if (!worker || user || conversation)
+      throw new Error("Codex requires a private worker on a mono-tenant tmux deployment.");
+    return new CodexPilot(id, cwd, worker);
+  }
   // A worktree is a brand-new directory, so it carries a brand-new trust
   // dialog. Seed it before the process exists, not after it is stuck on it.
   ensureProjectTrusted(cwd, { bypassAccepted: bypassAccepted() });
@@ -12262,10 +12273,8 @@ interface Live {
   monitors: number;
   /** The window this session's model setting asks for (see `windowForModel`). */
   contextWindow: number;
-  /** Subscription or a custom backend, decided AT SPAWN from the same env the
-   *  process got. A custom agent spends no subscription quota, so the pace
-   *  guard must never hold it back. See src/backend.ts. */
-  backend: Backend["kind"];
+  /** Only subscription agents spend Claude quota. Decided at spawn. */
+  backend: Backend["kind"] | "codex";
   /** The last assistant block of this turn was the silence placeholder. */
   lastTurnSilent: boolean;
   /** A hidden prompt (a `cron` fire or a parent notification) was just
@@ -12500,6 +12509,10 @@ async function restartSessionNow(s: Live, by: SpawnBy): Promise<void> {
   // back under the SAME account — the one that owns this person's home. It is
   // read from the channel's own binding, which was written at its first `ready`.
   const restartConversation = guestConversationKey(restartRow);
+  if (s.backend === "codex" && !codexWorker(DEPLOYMENT_MODE, USE_TMUX)) {
+    broadcast(s, { type: "error", message: "Restart refused. The Codex worker is unavailable." });
+    return;
+  }
   if (DEPLOYMENT_MODE === "multi-tenant" && !canRestartInto(restartGroupId, loadGroups())) {
     console.error(
       `[sk-${s.id}] restart refused — group ${restartGroupId} no longer resolves (would drop to commons/root)`,
@@ -12559,8 +12572,10 @@ async function restartSessionNow(s: Live, by: SpawnBy): Promise<void> {
   // its own chance to notice that the launcher has become the placeholder since
   // this session was created. Non-fatal: a restart that cannot re-resolve still
   // respawns on the last known path, which is what it did before.
-  const claude = await ensureClaudeOnce();
-  if (!claude.ok) console.error(`[sk-${s.id}] restart: ${claude.error}`);
+  if (s.backend !== "codex") {
+    const claude = await ensureClaudeOnce();
+    if (!claude.ok) console.error(`[sk-${s.id}] restart: ${claude.error}`);
+  }
   // A reload respawns a fresh process (for PtyPilot; TmuxPilot re-adopts the
   // live pane and keeps its original uid — invariant 25 / Task 15). It is a
   // resume, so it never reassigns the group: derive the OS user from the
@@ -12588,6 +12603,7 @@ async function restartSessionNow(s: Live, by: SpawnBy): Promise<void> {
     restartUser,
     restartGroupId,
     restartConversation,
+    s.backend === "codex" ? "codex" : undefined,
   );
   s.appliedProfile = s.profile;   // the new process carries the desired profile
   await attachPilot(s);
@@ -12633,6 +12649,7 @@ async function restartSessionNow(s: Live, by: SpawnBy): Promise<void> {
 function profileMessage(s: Live) {
   return {
     type: "profile" as const,
+    ...(s.backend === "codex" ? { engine: s.backend } : {}),
     profile: s.profile ?? null,
     applied: s.appliedProfile ?? null,
     // The model this agent runs on (an alias / `[1m]` setting / full name, or
@@ -12671,6 +12688,7 @@ const SYSTEM_SPAWN: SpawnBy = { actor: "system", via: "system" };
  * reattach records nothing — it hands no value to anyone.
  */
 function recordSecretInjection(s: Live, by: SpawnBy, detail: string): void {
+  if (s.backend === "codex") return;
   if (s.pilot instanceof TmuxPilot && s.pilot.attached) return;
   const profile = s.profile ? getProfile(s.profile) : undefined;
   recordSecretAudit({
@@ -12689,6 +12707,7 @@ function recordSecretInjection(s: Live, by: SpawnBy, detail: string): void {
 }
 
 function recordSpawnFingerprint(s: Live): void {
+  if (s.backend === "codex") return;
   const adopted = s.pilot instanceof TmuxPilot && s.pilot.attached;
   if (adopted) {
     const stored = loadChannels().find((c) => c.sessionId === s.id);
@@ -12707,6 +12726,7 @@ function recordSpawnFingerprint(s: Live): void {
 /** Why this agent should be reloaded, empty when up to date. Reads the durable
  *  anchor off the channel (optionally pre-loaded by the sweep to avoid N reads). */
 function sessionStaleness(s: Live, channels?: Channel[]): StaleReason[] {
+  if (s.backend === "codex") return [];
   const ch = (channels ?? loadChannels()).find((c) => c.sessionId === s.id);
   if (!ch || ch.spawnFp === undefined) return []; // no anchor yet (brand-new, pre-first-record)
   return stalenessReasons({
@@ -12919,7 +12939,8 @@ async function endChannel(sessionId: string): Promise<boolean> {
   // channel's group-derived home once it is gone. Prune must look in the same
   // place createWorktree wrote, or a dropped agent's checkout under /home/<user>
   // would never be cleaned.
-  const worktreeHome = s?.transcriptHome ?? (ch ? channelStateHome(ch) : os.homedir());
+  const worktreeHome = ch?.engine === "codex" || s?.backend === "codex" ? os.homedir()
+    : s?.transcriptHome ?? (ch ? channelStateHome(ch) : os.homedir());
   if (s) {
     broadcast(s, { type: "stopped" });
     await s.pilot.stop().catch(() => {});
@@ -13059,15 +13080,16 @@ async function createSession(
   /** The guest conversation it belongs to, when its group isolates per
    *  conversation (an EXTERNAL group) — null everywhere else. */
   conversation: string | null = null,
+  engine?: "codex",
 ): Promise<Live> {
   // A dropped group agent writes its transcript under ITS OWN home, not the
   // server's — so the content tail / history must read from there (invariant:
   // all content comes from the .jsonl). `agentStateHome` is the one answer.
-  const transcriptHome = agentStateHome(user);
+  const transcriptHome = engine === "codex" ? codexHome : agentStateHome(user);
   // A resume of an agent that never got a first prompt has no transcript to
   // resume: start it under the same id instead (`resumeOrStartArgs`).
   args = resumeOrStartArgs(args, fs.existsSync(sessionFilePath(cwd, id, transcriptHome)));
-  const pilot = makePilot(id, cwd, args, profile, model, effort, user, group, conversation);
+  const pilot = makePilot(id, cwd, args, profile, model, effort, user, group, conversation, engine);
   // Resumed sessions start with what the transcript already consumed. One scan
   // feeds both the context gauge (last message's usage) and the stats windows
   // (every message's usage + time + model), so a huge file is read once here.
@@ -13075,8 +13097,8 @@ async function createSession(
     sessionFilePath(cwd, id, transcriptHome),
   );
   const seededUsage = new Map([...seededSamples].map(([mid, s]) => [mid, s.usage] as const));
-  const backend = sessionBackend(profile, group, conversation);
-  const contextWindow = assumedContextWindow(profile, model, group, conversation);
+  const backend = engine ?? sessionBackend(profile, group, conversation).kind;
+  const contextWindow = engine === "codex" ? 0 : assumedContextWindow(profile, model, group, conversation);
   const s: Live = {
     id,
     cwd,
@@ -13096,7 +13118,7 @@ async function createSession(
     lastDialogKey: null,
     answering: 0,
     contextWindow,
-    backend: backend.kind,
+    backend,
     // A reattached session must show its bar at once, not only after the next
     // turn writes a usage record — so seed from the transcript's last message.
     model,
@@ -13255,6 +13277,7 @@ function startContentTail(s: Live): void {
 const FORK_STALL_MS = 30_000;
 
 function maybeFollowFork(s: Live): void {
+  if (s.backend === "codex") return;
   // Only hunt when the file we tail has gone quiet while the agent is visibly
   // working — the fork's signature. Skip the scan entirely otherwise.
   if (!s.pilot.isWorking()) return;
@@ -13981,7 +14004,7 @@ function maybeScheduleRetry(s: Live) {
     // rather than wedging the chain on an unhandled rejection.
     // A custom backend spends no subscription quota, so it is never parked.
     const verdict =
-      s.backend === "custom"
+      s.backend !== "subscription"
         ? paceBlock(null, Date.now())
         : paceBlock(await getUsage(usageToken).catch(() => null), Date.now(), paceGuard);
     // A takeover (or teardown) replaced or cleared our timer while we were
@@ -14199,6 +14222,9 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
         if (current && current !== session) session = current;
         // Someone is interacting: hold the auto-reload's quiet window open.
         session.lastActivityAt = Date.now();
+        if (session.backend === "codex" &&
+            ["run", "set-profile", "set-model", "set-effort", "choose", "toggle", "freetext", "confirm"].includes(msg.type))
+          return fail("This Claude Code control is unavailable for Codex.");
       }
       // Any user takeover cancels a pending auto-retry and ends the streak.
       // "prompt" is settled inside its own case instead: a prompt refused on
@@ -14252,6 +14278,8 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           if (roomId) return fail("this connection is a room, not an agent");
           // Only meaningful on a resume; a malformed list is ignored (full replay).
           historySince = msg.resume ? sinceIds(msg.since) : null;
+          const registry = msg.resume ? loadChannels() : [];
+          const resumeLookup = msg.resume ? resolveResumeId(registry.map(c => c.sessionId), msg.resume) : null;
           // A BOXED caller — a guest's agent, one of the strangers on an open DM
           // door (`guestConversationOf`) — may only ever reattach to ITSELF: no
           // new agent, no other session. Refused here rather than at the group
@@ -14267,10 +14295,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
               // (a PREFIX is legal — invariant 17), or the guard would refuse a
               // legitimate short id and, worse, pass a prefix that resolves to
               // someone else's session.
-              const want = msg.resume
-                ? resolveResumeId(loadChannels().map((c) => c.sessionId), msg.resume)
-                : null;
-              if (!want?.ok || want.id !== callerBox)
+              if (!resumeLookup?.ok || resumeLookup.id !== callerBox)
                 return fail("a guest agent can only reattach to itself", "forbidden");
             }
           }
@@ -14297,8 +14322,24 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             send({ type: "starting", step });
           };
           announceStep("connect");
-          const claude = await ensureClaudeOnce();
-          if (!claude.ok) return fail(claude.error);
+          // Decide the engine before probing Claude or provisioning a guest.
+          // Reconnects may omit every original launch field except the id.
+          const savedEngine = resumeLookup?.ok ? registry.find(c => c.sessionId === resumeLookup.id)?.engine : undefined;
+          const engine = msg.resume ? savedEngine : msg.engine;
+          const refusal = codexRefusal({
+            requested: msg.engine, stored: savedEngine, resumed: !!msg.resume, continuing: !!msg.continue,
+            enabled: engine === "codex" && !!codexWorker(DEPLOYMENT_MODE, USE_TMUX),
+            allowed: !callerAgent && !callerPeer && ((fromBrowser && me?.role === "admin") ||
+              (!!msg.resume && (isTelegramBridge || isSystemDrive))),
+            guest: !!msg.guest || isWhatsAppBridge || isWidgetBridge,
+          });
+          if (refusal) return fail(refusal, "forbidden");
+          if (engine !== "codex") {
+            if (resumeLookup?.ok && hasCodexState(resumeLookup.id))
+              return fail("Cannot recover a Codex agent without its registry entry.", "resume-refused");
+            const claude = await ensureClaudeOnce();
+            if (!claude.ok) return fail(claude.error);
+          }
           // An agent on a custom backend authenticates with its own token and
           // never touches the subscription, so the instance's sign-in is not
           // its business. The profile is resolved early (and cheaply) for this
@@ -14450,10 +14491,10 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           let id: string;
           const args: string[] = [];
           let resumed = false;
-          if (msg.resume) {
+          if (resumeLookup) {
             // A truncated id must never reach `claude --resume`: see
             // `resolveResumeId` for the picker screen it lands on.
-            const found = resolveResumeId(loadChannels().map((c) => c.sessionId), msg.resume);
+            const found = resumeLookup;
             if (!found.ok)
               return fail(
                 found.error === "ambiguous"
@@ -14518,6 +14559,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           const connectRefusal = async (
             dropUser: string | null | undefined,
           ): Promise<{ message: string; code: "logged-out" | "space-not-connected"; user: string | null } | null> => {
+            if (engine === "codex") return null;
             const customBackend =
               sessionBackend(guestSetup ? guestSetup.profile : gateProfile(msg)).kind === "custom";
             const user = dropUser ?? null;
@@ -14708,6 +14750,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // there). `storedGroupId`/`groupsNow` are reused by the isolation
           // policy and `agentGroupId` below.
           const storedRow = resumed ? loadChannels().find((c) => c.sessionId === id) : undefined;
+          if (resumed && storedRow?.engine !== savedEngine) return fail("The agent changed. Reconnect to it.");
           const storedGroupId = resumed ? storedRow?.group ?? null : null;
           const groupsNow = loadGroups();
           if (
@@ -14811,6 +14854,12 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           if (resumed) {
             const stored = loadChannels().find((c) => c.sessionId === id)?.effort;
             if (stored != null) effort = stored;
+          }
+          // Profiles, model aliases and effort settings belong to Claude Code.
+          if (engine === "codex") {
+            profile = null;
+            model = null;
+            effort = null;
           }
           // Who launched this agent. Validated exactly like `set-parent` — a
           // cycle costs the same either way — but a refusal here only DROPS the
@@ -14942,6 +14991,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             // per conversation: what its media directory follows (and, when
             // that lands, its vault slice).
             spawnConv ?? guestConversationKey(storedRow),
+            engine,
           );
           // One Live per agent (shared-ledger [5d8d]). We only reach here when
           // there was no live session to attach to — but `existing` may be a
@@ -15039,7 +15089,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             // the channel's role. Keep the stored one unless the client chose
             // explicitly (a name, or null for "no profile"). This is exactly what
             // nine agents lost during the 2026-09-24 restart churn.
-            ...profilePatch(profile, msg.profile !== undefined),
+            ...(engine ? { engine } : profilePatch(profile, msg.profile !== undefined)),
             // ASSERT-only, like `branch`, `repo` and `parent` (invariant 24): a
             // client that omits the field must never erase a model the channel
             // already carries. This line is the whole feature — `parent` was
@@ -15152,7 +15202,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
           // A custom backend spends no subscription quota: nothing to pace.
           // With the guard switched off there is no verdict to wait for, so the
           // usage read is skipped altogether.
-          if (!msg.force && session.backend !== "custom" && paceGuard) {
+          if (!msg.force && session.backend === "subscription" && paceGuard) {
             const verdict = paceBlock(await getUsage(usageToken), Date.now());
             if (verdict.blocked) return send({ type: "pace-blocked", reason: verdict.reason, text });
             // The busy test above is now stale: a parked fire() (or another
@@ -15300,7 +15350,7 @@ wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
             // the message stays outside it.
             let ledgerSeen: number | null = null;
             let ledgerPrelude: string[] | undefined;
-            if (ledgerEnabled && !command) {
+            if (session.backend !== "codex" && ledgerEnabled && !command) {
               // The agent's group comes from its CHANNEL (server-side, never the
               // message). One table; `deltaSince`'s visibleScope keeps only this
               // group's own rows + the commons' public ones — another group's

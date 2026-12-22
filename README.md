@@ -91,7 +91,7 @@ Enter to skip; you can add it later from the web UI).
 
 ## What you get
 
-- **Channels** — one `claude` process each, running in parallel. Renaming,
+- **Channels** — one Claude Code session each by default, with [optional Codex agents](#running-a-codex-agent-optional). Renaming,
   grouping, and closing all sync live between the browser and Telegram: it's
   one list, server-owned, not two copies.
 - **Rooms** — a channel with **no agent**, where people talk: same column,
@@ -1885,6 +1885,64 @@ file *before* starting the container (`docker create` → `docker cp` →
 `docker start`). That ordering is no longer necessary: shadok writes the file
 itself, before any session spawns.
 
+### Running a Codex agent (optional)
+
+A mono-tenant cockpit with tmux can run **OpenAI Codex** alongside Claude
+Code. An admin chooses **New agent → OpenAI Codex**. Each agent keeps its
+own thread across page reloads and cockpit restarts. The worker uses its
+Codex account and default model. Prompts and project context can go to
+OpenAI. Claude profiles, vault injection, the shared ledger, model and
+effort controls, shell mode and Claude usage gauges do not apply.
+
+**Try it from a checkout.** Install tmux and the
+[Codex CLI](https://developers.openai.com/codex/cli/) separately. Use a
+trusted project and a non-root account. The example runs both processes
+under the same OS user on one machine. Start in the Shadok checkout.
+
+```bash
+npm ci
+npm run build
+mkdir -p "$HOME/.shadok-ai/worktrees"
+install -d -m 700 "$HOME/.shadok-ai/codex-run"
+codex login status || codex login
+node dist/codex/worker.js "$HOME/.shadok-ai/codex-run/worker.sock" \
+  "$HOME/projects/my-project" "$HOME/.shadok-ai/worktrees"
+```
+
+Replace `$HOME/projects/my-project` with an existing project. Each directory
+after the socket is an allowed starting directory, including its descendants.
+The second root covers the cockpit's isolated git worktrees. Leave the worker
+running. In a second terminal, start in the same checkout.
+
+```bash
+app="$PWD"
+cd "$HOME/projects/my-project"
+SHADOK_CODEX_SOCKET="$HOME/.shadok-ai/codex-run/worker.sock" \
+  PORT=3899 SHADOK_VERSION_CHECK_MIN=0 node "$app/dist/server.js"
+```
+
+Open the URL printed by the server, choose Codex and send a message.
+The first prompt starts the CLI. Escape interrupts the current turn.
+If the option is missing, check tmux and the worker socket, then refresh.
+To disable the feature, unset `SHADOK_CODEX_SOCKET` and restart the
+cockpit. Existing Codex channels keep their engine.
+
+**Deployment limits.** Use this with trusted users and trusted repositories.
+Anyone who can reach the worker socket can run turns as that account.
+The worker requests [workspace writes with shell networking disabled](https://developers.openai.com/codex/agent-approvals-security/)
+and declines interactive approvals. The directory check only restricts
+where a turn starts. Commands can still read files available to the OS
+user. Two processes running under the same account share its access.
+For credential isolation, keep the worker's home, login, configuration
+and session files in its own environment. Share only the private socket
+directory and selected workspaces at matching paths and numeric user IDs.
+Check that the worker can run sandboxed Codex commands. Some Linux containers
+block the user namespaces needed by the sandbox even when chat works.
+
+Keep the worker's Codex home across upgrades, including `shadok-ai/` under
+that home. The cockpit stores its own chat history under `~/.shadok-ai/codex/`.
+See [how the worker and cockpit communicate](docs/architecture.md#codex-agents).
+
 ### Running on a self-hosted model
 
 shadok drives Claude Code, and Claude Code can talk to any server that speaks
@@ -1980,6 +2038,7 @@ machine, which silently shifts every daily prompt on a server running in UTC.
 | `SHADOK_ORIGINS` | extra browser origins allowed, comma-separated (reverse proxy); their hosts also pass the Host check |
 | `SHADOK_ALLOWED_HOSTS` | host names the cockpit answers besides its own (DNS-rebinding guard); with a password, setting it makes the check strict. `*` disables it |
 | `SHADOK_TMUX=0` | force the node-pty transport instead of tmux |
+| `SHADOK_CODEX_SOCKET` | absolute path to the optional [Codex worker](#running-a-codex-agent-optional) Unix socket, off by default |
 | `SHADOK_IDLE_MIN` | minutes with no client before a session is reclaimed (60) |
 | `SHADOK_AUTO_RELOAD=0` | don't apply a pending "reload to apply" by itself — leave it to the ↻ click |
 | `SHADOK_AUTO_RELOAD_IDLE_SEC` | how long an agent must be quiet before that automatic reload (120) |
@@ -2152,7 +2211,8 @@ client, or immediately on an explicit `stop` (which ends it for everyone).
 
 | Message | Purpose |
 |---|---|
-| `{type:"start", cwd?, resume?, continue?, worktree?, branch?, repo?, profile?, parent?, origin?}` | starts or attaches to the session (once per connection). `origin` (`"web"`, `"cron"`, `"telegram"`, `"agent"`, `"peer"`, `"cli"`) travels with `prompt-echo` so other clients can say who spoke. It is DERIVED by the server from what the connection proved (system-drive secret, Telegram-bridge secret, agent session key, peer token, same-origin browser); the frame's own `origin` is only honoured to narrow an unauthenticated local client to `"cli"`/`"boot"`. A line of the prompt text shaped like a header, ledger block or cron/agent mark is prefixed with `\` so it stays text — and a prompt from someone (web/telegram/cli/agent) also reaches the TUI under a `⟦platform · time · sender⟧` header, so the agent knows whether the human or a sibling agent is talking to it. An `agent` header ends with the sender's short session id — its reply address, since a tab name is not unique — and that id is stripped back out of the name before display, so it never appears in the chat. `parent` records who launched this agent — a refused link is dropped and logged, never fatal to the spawn |
+| `{type:"start", cwd?, resume?, continue?, worktree?, branch?, repo?, profile?, engine?, parent?, origin?}` | starts or attaches to the session (once per connection). `origin` (`"web"`, `"cron"`, `"telegram"`, `"agent"`, `"peer"`, `"cli"`) travels with `prompt-echo` so other clients can say who spoke. It is DERIVED by the server from what the connection proved (system-drive secret, Telegram-bridge secret, agent session key, peer token, same-origin browser); the frame's own `origin` is only honoured to narrow an unauthenticated local client to `"cli"`/`"boot"`. A line of the prompt text shaped like a header, ledger block or cron/agent mark is prefixed with `\` so it stays text — and a prompt from someone (web/telegram/cli/agent) also reaches the TUI under a `⟦platform · time · sender⟧` header, so the agent knows whether the human or a sibling agent is talking to it. An `agent` header ends with the sender's short session id — its reply address, since a tab name is not unique — and that id is stripped back out of the name before display, so it never appears in the chat. `parent` records who launched this agent — a refused link is dropped and logged, never fatal to the spawn |
+| `{type:"start", engine:"codex", cwd?, worktree?}` | creates a Codex agent from an admin browser on an enabled instance. `GET /defaults` advertises `codex: true`. On resume the channel owns the choice. |
 | `{type:"prompt", text, force?}` | sends a prompt (`force` bypasses the pace guard; with the guard switched off nothing is ever held back) |
 | `{type:"choose", n}` | single-select dialog: picks and validates option n |
 | `{type:"toggle", n}` / `{type:"confirm"}` | multi-select: toggles option n / submits |
@@ -2171,6 +2231,7 @@ client, or immediately on an explicit `stop` (which ends it for everyone).
 | Message | Purpose |
 |---|---|
 | `{type:"ready", sessionId, cwd}` | session started (or attached) |
+| `{type:"profile", profile, applied, model, effort, engine?}` | effective settings, with `engine:"codex"` for Codex channels |
 | `{type:"working"}` / `{type:"turn-done", sessionId}` | turn started / finished |
 | `{type:"stream-text", text, at?}` | a complete assistant text block, from the transcript. `at` is when it was **written**, not when we read it |
 | `{type:"stream-tool", id, name, summary}` / `{type:"stream-result", …}` | tool call / tool result |

@@ -432,7 +432,7 @@ export class TmuxPilot {
    * Every path that writes to the pane calls this: after a keystroke the mirror
    * must not wait out a back-off it earned while the pane was still.
    */
-  private wake(): void {
+  protected wake(): void {
     this.calm = 0;
     if (this.exited || !this.poller) return;
     clearTimeout(this.poller);

@@ -60,6 +60,8 @@ export interface Channel {
   /** Agent profile applied at spawn (role/guardrails/secrets) — re-applied on
    *  resume/restart so the guardrails aren't lost. */
   profile?: string | null;
+  /** Set only on Codex channels. A profile name never selects a runtime. */
+  engine?: "codex";
   /** The model THIS agent runs on, overriding its profile's — an alias, with an
    *  optional `[1m]` suffix for the long window. Stored for the same reason
    *  `profile` is: it is applied at spawn, so a resume or a restart that forgot
@@ -145,7 +147,7 @@ export function isMirrored(c: Channel): boolean {
  * only resume its own agents" — which broke any multi-step remote exchange
  * (the holder's first resume ran; the browser's next sync wiped the owner). Same
  * loss as `profile`/`parent` before they were listed here. */
-const SERVER_OWNED = ["cwd", "branch", "repo", "telegram", "whatsapp", "web", "conversation", "profile", "model", "effort", "parent", "home", "group", "createdByPeer", "spawnFp", "spawnAt", "spawnClaudeVer", "skills", "createdBy"] as const;
+const SERVER_OWNED = ["cwd", "branch", "repo", "telegram", "whatsapp", "web", "conversation", "engine", "profile", "model", "effort", "parent", "home", "group", "createdByPeer", "spawnFp", "spawnAt", "spawnClaudeVer", "skills", "createdBy"] as const;
 
 /**
  * Pure: is this channel the environment's home base — pinned and never closable?
@@ -419,6 +421,7 @@ export function mergeChannels(
       delete born.web;
       // And for an agent-made conversation: a planted name is a Unix user.
       delete born.conversation;
+      delete born.engine;
       result.push(born);
       continue;
     }
@@ -431,6 +434,7 @@ export function mergeChannels(
     if (prev.whatsapp === undefined) delete merged.whatsapp;
     if (prev.web === undefined) delete merged.web;
     if (prev.conversation === undefined) delete merged.conversation;
+    if (prev.engine === undefined) delete merged.engine;
     if (!("group" in c) && prev.group !== undefined) merged.group = prev.group;
     // Same for `folder`: a tab pushes it only when it filed the agent itself, so
     // one that had not seen a move made elsewhere cannot write the old one back.
