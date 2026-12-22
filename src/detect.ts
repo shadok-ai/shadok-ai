@@ -525,7 +525,8 @@ export function selectedOptionN(screen: string): number | null {
  * there: Enter on it opens the recap page.
  */
 export function cursorOnSubmitRow(screen: string): boolean {
-  return /^\s*❯\s*Submit\s*$/m.test(screen);
+  // "Next" is that row inside a 2.1.355 multi-question form.
+  return /^\s*❯\s*(?:Submit|Next)\s*$/m.test(screen);
 }
 
 /** The slice of a pilot `moveToOption` needs: read the screen, press a key, and
