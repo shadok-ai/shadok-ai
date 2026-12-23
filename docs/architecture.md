@@ -2321,6 +2321,30 @@ last hours. The queue is in memory: a call waiting when the server restarts is
 lost (the sender already got its 202). Spec:
 `docs/superpowers/specs/2026-11-10-webhooks.md`.
 
+**Trusted sources** (`src/trusted-sources.ts`). A webhook may be tied to a
+source an admin approved; its calls must then carry an HMAC signature, and split
+`instructions` (followed) from `data` (fenced, untrusted). A signature proves
+who sends, not that all they relay is safe — hence two fields, never a
+"trusted payload". The choices worth knowing:
+
+- **No fallback.** A tied webhook refuses an unsigned call; it never degrades to
+  the unsigned path, so a sender whose signing broke finds out.
+- **The hook holds the source's id**, not its name: a source deleted and
+  re-created under the same name does not inherit the doors.
+- **The signed text includes the webhook id** (no replay onto a sibling hook),
+  and a delivery id cannot contain `:`, the separator of that text.
+- **Raw bytes.** The global `express.json` stashes `req.rawBody` for `/hooks/`
+  only; unsigned hooks behave exactly as before.
+- **Checked twice**: at the call, and again before each delivery attempt, so
+  cutting a source or retiring a key also stops what is queued.
+- **Keys are AES-256-GCM encrypted** under a per-instance master key file (an
+  HMAC key must be recoverable). Administration is admin + browser only
+  (`accountAdmin`). Both are the same soft boundary as profile guardrails
+  (invariant 26): an agent running as the server's own user can read the files,
+  and on a password-less instance can imitate a browser.
+- Delivery ids are persisted for 24 h, so a restart does not reopen the
+  5-minute replay window.
+
 **Staying silent.** A cron with nothing to say must be able to produce no
 message at all. `isNothingToShow` (`src/tail.ts`) drops a text block that is
 *only* `NOTHING TO SHOW`; twin filters live in `loadHistory` and in the web live
@@ -3913,6 +3937,7 @@ The per-file index with every war story and invariant citation. `CLAUDE.md` carr
 | `src/heartbeat.ts` | Keeps **idle** `/ws` connections alive behind a reverse proxy: an idle agent sends no traffic, so a proxy (nginx `proxy_read_timeout` 60s, Cloudflare ~100s) cuts the socket and the client loops on "reconnecting" — with nothing actually broken. `startHeartbeat(wss)` pings every client every 25s (`SHADOK_WS_PING_MS`) and `terminate()`s the one that misses its pong. `heartbeatSweep` is pure, tested. That covers the SERVER's side only: a socket it terminates while the laptop sleeps stays OPEN in the browser, whose FIN never arrived, and the browser cannot see protocol pings. The client side is `probeLinks` (`index.html`): on a wake — a timer tick that lands >15s late, `online`, or the tab becoming visible — every OPEN link is sent an app-level `ping` and the ones with no `pong` within 8s are replaced; a healthy link is never touched, which is what kept the old force-reconnect from tripping the OAuth refresh race. The reconnect backoff is also capped at 5s while the page is visible (15s hidden), since the network takes a few seconds to return after a wake. |
 | `src/config.ts` | `~/.shadok-ai/config.json` (600): port, **per-launch-dir** Telegram token/allowed chats/on-off, GUI password, `autoUpdate`, `permissionMode`, `timezone`, `cockpitTitle` (**per-launch-dir** display name, `titleForCwd`/`setTitleForCwd` — the header brand + browser tab, so several cockpits stay apart), `cockpitTheme` (**per-launch-dir** colour palette key, `themeForCwd`/`setThemeForCwd`, validated against `COCKPIT_THEMES`; default/unknown → cleared), and `cockpitMuted` (**per-launch-dir** instance-wide mute, `mutedForCwd`/`setMutedForCwd` — `true` = no web attention signal for ANY agent, the shared twin of `Channel.muted`; false stored as absent). Config is authoritative over env once set — **except two fields that run the other way**. The **GUI password**: the server reads `SHADOK_GUI_PASSWORD` and nothing else, and the config value reaches it only because `main.ts` copies `cfg.guiPassword` into the child's env when that env is EMPTY (`process.env.SHADOK_GUI_PASSWORD ?? cfg.guiPassword`), so an env var SHADOWS a saved password. No route writes it (`--password` at launch is the only config writer), so on a container the `-e SHADOK_GUI_PASSWORD` it was created with is the door, and recreating it with a different value moves that door in silence — an owner locked out of their own cockpit finds nothing in the config to explain it. The **Telegram token**: `effectiveToken` lets `TELEGRAM_BOT_TOKEN` beat the per-dir entry (see "Running YOUR build"). `autoUpdate`, `ledgerEnabled` and `permissionMode` do follow the rule (`loadConfig().x ?? env`). Written ATOMICALLY (`writeConfigFile`: temp file + rename) and never over a file that exists but does not parse (`readConfigFile` tells *unreadable* from *absent*): the old in-place write could be read half-done, `loadConfig` turned that into `{}`, and the next ordinary save wiped every token and setting. |
 | `src/webhooks.ts` | Webhooks — `POST /hooks/<id>` with a per-hook bearer token (only its SHA-256 stored, constant-time compare, one 404 for every refusal) drives the agent through the cron path (`driveChannel`). Pure helpers (`callVerdict`, `presentedToken`, `payloadText`, `webhookPrompt`, `WEBHOOK_PROMPT_MARK`) + the per-launch-dir store; the queue/drain lives in `server.ts` (`enqueueWebhook` / `drainWebhook`). A person writes one on any agent they may drive; an agent writes one ON ITSELF only (`webhookCreateVerdict` / `webhookWriteVerdict`, capped, `createdBy: "agent"`, `SHADOK_AGENT_WEBHOOKS=0` to forbid), through `context/scheduler-skill/scripts/webhook.mjs`. `publicOriginOf` / `rememberPublicOrigin`: the address a sender is given. See § Webhooks. |
+| `src/trusted-sources.ts` | Senders an admin approved to give instructions: HMAC-signed webhook calls, `instructions` followed and `data` fenced, keys sealed with AES-GCM, delivery-id dedup. Pure cores + per-launch-dir store. See § Webhooks in docs/architecture.md. |
 | `src/webpush.ts` | Web Push on `node:crypto`, no dependency: VAPID (RFC 8292) + `aes128gcm` (RFC 8291). `encryptPayload` is pinned byte for byte to the RFC 8291 vector; `parseSubscription` ALLOWLISTS the push services over https (the endpoint comes from a request body: without it, SSRF). Apple refuses a JWT without `sub` (`SHADOK_PUSH_SUBJECT`, defaults to the project URL). `sendPush` never throws; 404/410 = dead device. Spec: `docs/superpowers/specs/2026-11-16-web-push-design.md`. |
 | `src/push-store.ts` | Per-instance VAPID keys + device subscriptions (`~/.shadok-ai/push/<instanceKey>.json`, 600). Keyed by endpoint: one device notifies ONE account. Pure list ops tested. Visibility is checked at SEND time (`pushAttention` in `server.ts`, hooked in `publishDialog` after its dedup and in `finishTurn`'s non-silent `turn-done`), never at subscribe time. |
 | `public/sw.js` | The service worker: show the push notification, open `#agent=<id>` on tap (focus + `postMessage` when a cockpit is already open). No fetch handler, no cache. Always shows something: Safari revokes a subscription whose pushes display nothing. |

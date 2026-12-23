@@ -405,6 +405,7 @@ import {
   callVerdict,
   payloadText,
   webhookPrompt,
+  recordSignedCall,
   isWebhookPrompt,
   webhookCreateVerdict,
   webhookWriteVerdict,
@@ -416,6 +417,26 @@ import {
   type Webhook,
   type WebhookCaller,
 } from "./webhooks.js";
+import {
+  MAX_KEYS,
+  findSourceByName,
+  loadDeliveries,
+  loadSources,
+  newSourceKey,
+  openKeys,
+  parseSignedBody,
+  publicSource,
+  saveDeliveries,
+  saveSources,
+  sealKey,
+  seenDelivery,
+  signedHeaders,
+  sourceNameRefusal,
+  sourceRefusal,
+  verifySignature,
+  withDelivery,
+  type TrustedSource,
+} from "./trusted-sources.js";
 import { splitBySession, triggerCount, triggerSummary, type TriggerCount } from "./channel-triggers.js";
 import { isSlashCommand, promptMetaHeader, connectionOrigin } from "./promptmeta.js";
 import { markHumanPrompt } from "./prompt-kind.js";
@@ -843,7 +864,16 @@ app.use((_req, res, next) => {
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   next();
 });
-app.use(express.json({ limit: "1mb" }));
+app.use(
+  express.json({
+    limit: "1mb",
+    // A signed webhook call is verified over the bytes as sent, before anything
+    // reads them as JSON: keep them for that route only.
+    verify: (req, _res, buf) => {
+      if (req.url?.startsWith("/hooks/")) (req as IncomingMessage & { rawBody?: Buffer }).rawBody = buf;
+    },
+  }),
+);
 /** A screenshot is a few hundred kB, but any file can be pasted now (a PDF
  *  easily tops 12 MB); past this a paste is really an upload it shouldn't be. */
 const PASTE_LIMIT = "50mb";
@@ -1397,14 +1427,21 @@ const WEBHOOK_QUEUE_MAX = 10;
 // block can last hours, and a gone/exited channel won't heal in a minute.
 const WEBHOOK_BUSY_RETRY_MS = 30_000;
 const WEBHOOK_BUSY_RETRIES = 20; // ≈ 10 min
-const webhookQueues = new Map<string, string[]>();
+/** `keyId` = the call was signed: what trusted it is re-checked at delivery. */
+type QueuedCall = { text: string; keyId?: string };
+const webhookQueues = new Map<string, QueuedCall[]>();
 const webhookDraining = new Set<string>();
 
+/** The group a session's agent lives in, for what a trusted source allows. */
+function trustGroupOf(sessionId: string): string {
+  return loadChannels().find((c) => c.sessionId === sessionId)?.group ?? MAIN_GROUP_ID;
+}
+
 /** Queue one call's prompt for `hookId`. False when the queue is full. */
-function enqueueWebhook(hookId: string, text: string): boolean {
+function enqueueWebhook(hookId: string, text: string, keyId?: string): boolean {
   const q = webhookQueues.get(hookId) ?? [];
   if (q.length >= WEBHOOK_QUEUE_MAX) return false;
-  q.push(text);
+  q.push({ text, keyId });
   webhookQueues.set(hookId, q);
   if (!webhookDraining.has(hookId)) void drainWebhook(hookId);
   return true;
@@ -1416,8 +1453,8 @@ async function drainWebhook(hookId: string): Promise<void> {
   try {
     for (;;) {
       const q = webhookQueues.get(hookId);
-      const text = q?.shift();
-      if (text === undefined) break;
+      const call = q?.shift();
+      if (call === undefined) break;
       // Re-read at delivery time: the hook may have been deleted, disabled or
       // repointed while the call waited in the queue.
       const hook = loadWebhooks().find((w) => w.id === hookId);
@@ -1428,7 +1465,17 @@ async function drainWebhook(hookId: string): Promise<void> {
       const target = resolveSessionTarget(loadChannels(), hook.sessionId, process.cwd());
       let outcome = "error";
       for (let attempt = 0; ; attempt++) {
-        const res = await driveChannel(hook.sessionId, text, target);
+        // Re-checked on every attempt: cutting a source, or retiring a key,
+        // must stop what is still waiting, not only what arrives next.
+        if (call.keyId) {
+          const source = loadSources().find((s) => s.id === hook.trustedSourceId);
+          if (sourceRefusal(source, trustGroupOf(hook.sessionId)) || !source!.keys.some((k) => k.id === call.keyId)) {
+            outcome = "source-revoked";
+            console.log(`${tag} dropped a queued signed call (its source or key was withdrawn)`);
+            break;
+          }
+        }
+        const res = await driveChannel(hook.sessionId, call.text, target);
         if (res.ok) { outcome = "ok"; break; }
         outcome = res.reason;
         if (res.reason !== "busy" || attempt >= WEBHOOK_BUSY_RETRIES) {
@@ -2793,12 +2840,37 @@ app.post("/hooks/:id", express.raw({ type: () => true, limit: "256kb" }), (req, 
   const token = presentedToken(req.headers, req.query as Record<string, unknown>);
   const v = callVerdict(loadWebhooks(), String(req.params.id), token);
   if (!v.ok) return res.status(404).json({ error: "not found" });
-  const text = webhookPrompt(v.hook, payloadText(req.body));
-  if (!enqueueWebhook(v.hook.id, text)) {
+  const queueFull = () => {
     res.setHeader("Retry-After", "60");
     return res.status(429).json({ error: "too many calls queued for this webhook" });
+  };
+  const queued = () => webhookQueues.get(v.hook.id)?.length ?? 0;
+  if (!v.hook.trustedSourceId) {
+    if (!enqueueWebhook(v.hook.id, webhookPrompt(v.hook, payloadText(req.body)))) return queueFull();
+    return res.status(202).json({ ok: true, queued: queued() });
   }
-  res.status(202).json({ ok: true, queued: webhookQueues.get(v.hook.id)?.length ?? 0 });
+  // A webhook tied to a trusted source NEVER falls back to the unsigned path:
+  // the sender must see the refusal.
+  const source = loadSources().find((s) => s.id === v.hook.trustedSourceId);
+  const refused = sourceRefusal(source, trustGroupOf(v.hook.sessionId));
+  if (refused) return res.status(403).json({ error: refused });
+  const rawBody = (req as IncomingMessage & { rawBody?: Buffer }).rawBody ?? (Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+  const headers = signedHeaders(req.headers);
+  const now = Date.now();
+  const sig = verifySignature({ keys: openKeys(source!), hookId: v.hook.id, headers, rawBody, nowMs: now });
+  if (!sig.ok) return res.status(401).json({ error: sig.error });
+  const deliveries = loadDeliveries();
+  if (seenDelivery(deliveries, v.hook.id, headers.delivery, now))
+    return res.status(202).json({ ok: true, duplicate: true, queued: queued() });
+  const body = parseSignedBody(rawBody);
+  if (!body.ok) return res.status(body.status).json({ error: body.error });
+  const data = body.hasData ? payloadText(JSON.stringify(body.data, null, 2)) : "";
+  const text = webhookPrompt(v.hook, data, { source: source!.name, instructions: body.instructions });
+  if (!enqueueWebhook(v.hook.id, text, sig.keyId)) return queueFull();
+  // Remembered only once accepted, so a 429 can be retried under the same id.
+  saveDeliveries(withDelivery(deliveries, v.hook.id, headers.delivery, now));
+  recordSignedCall(v.hook.id, { at: now, delivery: headers.delivery, instructions: body.instructions });
+  res.status(202).json({ ok: true, queued: queued() });
 });
 
 // Who am I? The client labels itself with this, and a tab whose session expired
@@ -4547,6 +4619,14 @@ app.post("/webhooks", (req, res) => {
   });
   if (!v.ok) return res.status(v.status).json({ error: v.error });
   if (!prompt) return res.status(400).json({ error: "sessionId and prompt are required" });
+  // Optional: calls to this webhook must then be signed by that source. An
+  // agent may name a source an admin allowed to its group, never create one.
+  let source: TrustedSource | undefined;
+  if (b.trustedSource !== undefined && b.trustedSource !== null && b.trustedSource !== "") {
+    source = findSourceByName(loadSources(), String(b.trustedSource));
+    const refused = sourceRefusal(source, trustGroupOf(v.sessionId));
+    if (refused) return res.status(source ? 403 : 404).json({ error: refused });
+  }
   notePublicOrigin(req);
   const token = newWebhookToken();
   const hook: Webhook = {
@@ -4558,6 +4638,7 @@ app.post("/webhooks", (req, res) => {
     enabled: true,
     createdAt: Date.now(),
     ...(v.createdBy ? { createdBy: v.createdBy } : {}),
+    ...(source ? { trustedSourceId: source.id, trustedSource: source.name } : {}),
   };
   upsertWebhook(hook);
   // An agent opening a door on itself is worth a line an operator can find.
@@ -4601,6 +4682,94 @@ app.delete("/webhooks/:id", (req, res) => {
   webhookQueues.delete(hook.id);
   res.json({ ok: true, id: hook.id });
 });
+// ── Trusted sources (src/trusted-sources.ts) ──────────────────────────────
+// Admin only, and every write from a browser: an agent that could create a
+// source, or read a key, could open itself a door that gives it instructions.
+const sourceAdmin = (req: express.Request, res: express.Response, write: boolean) =>
+  accountAdmin(req, res, write, "manage trusted sources");
+/** The source named by the URL, with the list to save, or a 404 already sent. */
+function sourceRow(req: express.Request, res: express.Response): { list: TrustedSource[]; source: TrustedSource } | null {
+  const list = loadSources();
+  const source = list.find((s) => s.id === String(req.params.id));
+  if (!source) { res.status(404).json({ error: "no such source" }); return null; }
+  return { list, source };
+}
+const knownGroupIds = (v: unknown): string[] => {
+  const known = new Set([MAIN_GROUP_ID, ...loadGroups().map((g) => g.id)]);
+  return Array.isArray(v) ? [...new Set(v.filter((g): g is string => typeof g === "string" && known.has(g)))] : [];
+};
+app.get("/trusted-sources", (req, res) => {
+  if (!sourceAdmin(req, res, false)) return;
+  res.json(loadSources().map(publicSource));
+});
+// The key is in the answer ONCE.
+app.post("/trusted-sources", (req, res) => {
+  const me = sourceAdmin(req, res, true);
+  if (!me) return;
+  const list = loadSources();
+  const name = String(req.body?.name ?? "").trim();
+  const refused = sourceNameRefusal(name, list);
+  if (refused) return res.status(400).json({ error: refused });
+  const key = newSourceKey();
+  const source: TrustedSource = {
+    id: randomUUID(),
+    name,
+    groups: knownGroupIds(req.body?.groups),
+    enabled: true,
+    createdAt: Date.now(),
+    keys: [sealKey(key)],
+  };
+  saveSources([...list, source]);
+  console.log(`trusted-sources: ${me.name} created "${name}"`);
+  res.json({ ...publicSource(source), key });
+});
+app.patch("/trusted-sources/:id", (req, res) => {
+  const me = sourceAdmin(req, res, true);
+  if (!me) return;
+  const row = sourceRow(req, res);
+  if (!row) return;
+  if (typeof req.body?.enabled === "boolean") row.source.enabled = req.body.enabled;
+  if (req.body?.groups !== undefined) row.source.groups = knownGroupIds(req.body.groups);
+  saveSources(row.list);
+  console.log(`trusted-sources: ${me.name} updated "${row.source.name}" (enabled=${row.source.enabled}, groups=${row.source.groups.length})`);
+  res.json(publicSource(row.source));
+});
+// Rotation without a cut: add the second key, move the sender, retire the first.
+app.post("/trusted-sources/:id/keys", (req, res) => {
+  const me = sourceAdmin(req, res, true);
+  if (!me) return;
+  const row = sourceRow(req, res);
+  if (!row) return;
+  if (row.source.keys.length >= MAX_KEYS) return res.status(409).json({ error: "two keys already — retire the old one first" });
+  const key = newSourceKey();
+  row.source.keys.push(sealKey(key));
+  saveSources(row.list);
+  console.log(`trusted-sources: ${me.name} added a key to "${row.source.name}"`);
+  res.json({ ...publicSource(row.source), key });
+});
+app.delete("/trusted-sources/:id/keys/:keyId", (req, res) => {
+  const me = sourceAdmin(req, res, true);
+  if (!me) return;
+  const row = sourceRow(req, res);
+  if (!row) return;
+  const keys = row.source.keys.filter((k) => k.id !== String(req.params.keyId));
+  if (keys.length === row.source.keys.length) return res.status(404).json({ error: "no such key" });
+  if (!keys.length) return res.status(409).json({ error: "the last key cannot be retired — disable or delete the source" });
+  row.source.keys = keys;
+  saveSources(row.list);
+  console.log(`trusted-sources: ${me.name} retired a key of "${row.source.name}"`);
+  res.json(publicSource(row.source));
+});
+app.delete("/trusted-sources/:id", (req, res) => {
+  const me = sourceAdmin(req, res, true);
+  if (!me) return;
+  const row = sourceRow(req, res);
+  if (!row) return;
+  saveSources(row.list.filter((s) => s.id !== row.source.id));
+  console.log(`trusted-sources: ${me.name} deleted "${row.source.name}"`);
+  res.json({ ok: true, id: row.source.id });
+});
+
 // Default zone for `daily` crons. GET also returns the machine's zone, so the
 // caller can show what actually applies when nothing is set.
 app.get("/timezone", (_req, res) =>

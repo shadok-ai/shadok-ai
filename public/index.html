@@ -2734,6 +2734,9 @@
   .hook-actions { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
   .hook-reveal { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; font-size: 12px; }
   .hook-reveal pre { white-space: pre-wrap; word-break: break-all; margin: 6px 0; user-select: all; }
+  .ts-groups { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+  .hook-received { font-size: 12px; margin: 0 0 8px; }
+  .hook-received pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0; max-height: 160px; overflow: auto; }
   .cron-form { border-top: 1px solid var(--line); padding-top: 12px; }
   .cron-form-title { font-weight: 600; font-size: 13px; }
   .cron-form .field { margin: 12px 0; }
@@ -3887,6 +3890,7 @@
     <div class="vm-actions">
       <!-- The instance context every agent receives at spawn (src/instance-context.ts). -->
       <button class="vm-btn" id="instanceContextBtn" type="button" data-ico="compass" data-ico-size="13">Instance context…</button>
+      <button class="vm-btn" id="trustedSourcesBtn" type="button" data-ico="bolt" data-ico-size="13">Trusted webhook sources…</button>
     </div>
   </section>
   <section class="vm-sec" aria-labelledby="vmSecNotify">
@@ -4155,6 +4159,10 @@
         <div class="field">
           <span class="label">Prompt to run when called</span>
           <textarea id="hookPrompt" rows="2" placeholder="e.g. A build failed: read the payload, find the cause and tell me"></textarea>
+        </div>
+        <div class="field">
+          <span class="label">Trusted source (optional — calls must then be signed)</span>
+          <input id="hookSource" placeholder="name given by an admin" autocomplete="off" maxlength="40" />
         </div>
         <div class="hook-actions">
           <span class="foot-note" id="hookErr" style="color:#ff9a9a"></span>
@@ -4847,6 +4855,35 @@
       <button type="button" class="primary" id="icSave">Save</button></div>
     <p class="sec-note" id="icMsg" hidden></p>
     <p class="sec-note">Running agents see a change at their next reload. <a href="#" class="ic-link" id="icRestart">Restart all agents now</a></p>
+  </div>
+</div>
+
+<!-- Trusted webhook sources (src/trusted-sources.ts): admin only. -->
+<div id="tsOverlay" class="overlay" hidden>
+  <div class="sec-panel modal">
+    <div class="sec-head">
+      <strong data-ico="bolt">Trusted webhook sources</strong>
+      <button id="tsClose" type="button" title="Close" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="sec-note">A trusted source can send <strong>instructions</strong> that agents follow, through signed webhook calls. Whoever holds its key can instruct every agent wired to it: give it only to a server you control. It grants those agents no extra permission.</p>
+      <div id="tsReveal" class="hook-reveal" hidden></div>
+      <ul id="tsList"></ul>
+      <form id="tsAdd" class="cron-form">
+        <div class="field">
+          <span class="label">New source</span>
+          <input id="tsName" placeholder="e.g. my-gateway" autocomplete="off" maxlength="40" />
+        </div>
+        <div class="field">
+          <span class="label">Groups whose agents may use it (none by default)</span>
+          <div id="tsGroups" class="ts-groups"></div>
+        </div>
+        <div class="hook-actions">
+          <span class="foot-note" id="tsErr" role="alert" style="color:#ff9a9a"></span>
+          <button type="submit">Create source</button>
+        </div>
+      </form>
+    </div>
   </div>
 </div>
 
@@ -12182,6 +12219,112 @@
     }
   }
   $("instanceContextBtn").addEventListener("click", openInstanceContext);
+
+  // ── Trusted webhook sources ────────────────────────────────────────────────
+  let tsGroupList = [];
+  const tsCall = async (method, path, body) => {
+    $("tsErr").textContent = "";
+    try {
+      const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok) return j;
+      $("tsErr").textContent = j.error || "refused (" + r.status + ")";
+    } catch { $("tsErr").textContent = "server unreachable"; }
+    return null;
+  };
+  function tsGroupBoxes(checked, onChange) {
+    return tsGroupList.map((g) => {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox"; box.value = g.id; box.checked = checked.includes(g.id);
+      if (onChange) box.addEventListener("change", onChange);
+      label.append(box, " " + g.name);
+      return label;
+    });
+  }
+  const tsChecked = (el) => [...el.querySelectorAll("input:checked")].map((b) => b.value);
+  function tsRevealKey(s) {
+    const box = $("tsReveal");
+    const msg = document.createElement("div");
+    msg.textContent = "Key for “" + s.name + "” — copy it now, it will not be shown again:";
+    const pre = document.createElement("pre");
+    pre.textContent = s.key;
+    const done = document.createElement("button");
+    done.type = "button"; done.textContent = "Done";
+    done.addEventListener("click", () => { box.hidden = true; box.replaceChildren(); });
+    box.replaceChildren(msg, pre, done);
+    box.hidden = false;
+  }
+  async function renderSources() {
+    const list = (await tsCall("GET", "/trusted-sources")) || [];
+    const ul = $("tsList"); ul.replaceChildren();
+    if (!list.length) { const li = document.createElement("li"); li.style.opacity = ".6"; li.textContent = "no source yet"; ul.appendChild(li); return; }
+    const mk = (text, fn) => { const x = document.createElement("button"); x.type = "button"; x.textContent = text; x.addEventListener("click", fn); return x; };
+    for (const s of list) {
+      const li = document.createElement("li"); li.style.display = "block";
+      const line = document.createElement("div");
+      line.style.cssText = "display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap";
+      const name = document.createElement("b");
+      name.textContent = s.name + (s.enabled ? "" : " (disabled)");
+      const btns = document.createElement("span");
+      btns.append(mk(s.enabled ? "Disable" : "Enable", async () => { await tsCall("PATCH", "/trusted-sources/" + s.id, { enabled: !s.enabled }); renderSources(); }));
+      if (s.keys.length < 2) {
+        btns.append(mk("New key", async () => {
+          const r = await tsCall("POST", "/trusted-sources/" + s.id + "/keys");
+          if (r) tsRevealKey(r);
+          renderSources();
+        }));
+      } else {
+        const old = s.keys[0];
+        btns.append(mk("Retire old key", async () => {
+          if (!confirm("Retire the older key of “" + s.name + "”? Calls signed with it are refused at once.")) return;
+          await tsCall("DELETE", "/trusted-sources/" + s.id + "/keys/" + old.id);
+          renderSources();
+        }));
+      }
+      btns.append(mk("✕", async () => {
+        if (!confirm("Delete the source “" + s.name + "”? Its webhooks will refuse every call.")) return;
+        await tsCall("DELETE", "/trusted-sources/" + s.id);
+        renderSources();
+      }));
+      line.append(name, btns);
+      const meta = document.createElement("div");
+      meta.style.cssText = "opacity:.55;font-size:12px;margin:2px 0";
+      meta.textContent = s.keys.map((k) => "key " + k.id + " of " + new Date(k.createdAt).toLocaleDateString()).join(" · ");
+      const groupsEl = document.createElement("div");
+      groupsEl.className = "ts-groups";
+      groupsEl.style.marginBottom = "10px";
+      groupsEl.append(...tsGroupBoxes(s.groups, async () => { await tsCall("PATCH", "/trusted-sources/" + s.id, { groups: tsChecked(groupsEl) }); }));
+      li.append(line, meta, groupsEl);
+      ul.appendChild(li);
+    }
+  }
+  async function openTrustedSources() {
+    verMenu.hidden = true;
+    $("tsErr").textContent = "";
+    $("tsReveal").hidden = true; $("tsReveal").replaceChildren();
+    $("tsOverlay").hidden = false;
+    let g = [];
+    try { g = await (await fetch("/groups")).json(); } catch { g = []; }
+    tsGroupList = Array.isArray(g) ? g.map((x) => ({ id: x.id, name: x.name || x.id })) : [];
+    // The commons is a group like the others here, listed even before any other exists.
+    if (!tsGroupList.some((x) => x.id === "main")) tsGroupList.unshift({ id: "main", name: "Public" });
+    $("tsGroups").replaceChildren(...tsGroupBoxes([]));
+    renderSources();
+  }
+  $("trustedSourcesBtn").addEventListener("click", openTrustedSources);
+  // Closing drops the revealed key from the page.
+  const closeTrustedSources = () => { $("tsOverlay").hidden = true; $("tsReveal").replaceChildren(); };
+  $("tsClose").addEventListener("click", closeTrustedSources);
+  $("tsOverlay").addEventListener("click", (e) => { if (e.target === $("tsOverlay")) closeTrustedSources(); });
+  $("tsAdd").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await tsCall("POST", "/trusted-sources", { name: $("tsName").value.trim(), groups: tsChecked($("tsGroups")) });
+    if (!r) return;
+    $("tsName").value = "";
+    tsRevealKey(r);
+    renderSources();
+  });
   $("icClose").addEventListener("click", () => { $("icOverlay").hidden = true; });
   $("icText").addEventListener("input", icCount);
   $("icSave").addEventListener("click", async () => {
@@ -14330,6 +14473,7 @@
     if (!$("secretsOverlay").hidden) { $("secretsOverlay").hidden = true; e.preventDefault(); return; }
     if (!$("secAuditOverlay").hidden) { $("secAuditOverlay").hidden = true; e.preventDefault(); return; }
     if (!$("icOverlay").hidden) { $("icOverlay").hidden = true; e.preventDefault(); return; }
+    if (!$("tsOverlay").hidden) { $("tsOverlay").hidden = true; $("tsReveal").replaceChildren(); e.preventDefault(); return; }
     if (!$("ledgerOverlay").hidden) { $("ledgerOverlay").hidden = true; e.preventDefault(); return; }
     if (!$("usersOverlay").hidden) { $("usersOverlay").hidden = true; e.preventDefault(); return; }
     if (!$("profilesOverlay").hidden) { closeProfilesPanel(); e.preventDefault(); return; }
@@ -17296,6 +17440,20 @@
     box.replaceChildren();
     const msg = document.createElement("div");
     msg.textContent = "Token for “" + h.name + "” — copy it now, it will not be shown again:";
+    const done = document.createElement("button");
+    done.type = "button"; done.textContent = "Done";
+    done.addEventListener("click", () => { box.hidden = true; box.replaceChildren(); });
+    if (h.trustedSource) {
+      // An unsigned curl would be refused: give the sender what it needs instead.
+      const pre = document.createElement("pre");
+      pre.textContent = "POST " + hookUrl(h) + "\nAuthorization: Bearer " + h.token;
+      const how = document.createElement("div");
+      how.style.opacity = ".7";
+      how.textContent = "Calls must be signed with the key of “" + h.trustedSource + "” (X-Shadok-Timestamp, X-Shadok-Delivery, X-Shadok-Signature). See “Signed webhooks” in the README.";
+      box.append(msg, pre, how, done);
+      box.hidden = false;
+      return;
+    }
     const curl = document.createElement("pre");
     curl.textContent =
       "curl -X POST " + hookUrl(h) + " \\\n" +
@@ -17304,10 +17462,7 @@
     const hint = document.createElement("div");
     hint.style.opacity = ".7";
     hint.textContent = "A sender that only takes a URL can use " + hookUrl(h) + "?token=… (the header is better: it stays out of logs).";
-    const ok = document.createElement("button");
-    ok.type = "button"; ok.textContent = "Done";
-    ok.addEventListener("click", () => { box.hidden = true; box.replaceChildren(); });
-    box.append(msg, curl, hint, ok);
+    box.append(msg, curl, hint, done);
     box.hidden = false;
   }
   async function renderHooks() {
@@ -17327,7 +17482,7 @@
       const meta = document.createElement("span");
       meta.style.opacity = ".55";
       // A door the agent opened on itself is said so: nobody clicked for it.
-      meta.textContent = (h.createdBy === "agent" ? " · created by the agent" : "") + (h.enabled ? "" : " (paused)") + (h.lastRun ? " · last call " + new Date(h.lastRun).toLocaleString() + " → " + (h.lastOutcome || "?") : " · never called");
+      meta.textContent = (h.createdBy === "agent" ? " · created by the agent" : "") + (h.trustedSource ? " · signed by " + h.trustedSource : "") + (h.enabled ? "" : " (paused)") + (h.lastRun ? " · last call " + new Date(h.lastRun).toLocaleString() + " → " + (h.lastOutcome || "?") : " · never called");
       label.append(meta);
       const btns = document.createElement("span");
       const mk = (text, title, fn) => { const x = document.createElement("button"); x.type = "button"; x.textContent = text; x.title = title; x.addEventListener("click", fn); return x; };
@@ -17354,6 +17509,22 @@
       u.textContent = "POST " + hookUrl(h);
       u.style.cssText = "opacity:.5;font-size:11px;margin-bottom:8px;word-break:break-all";
       li.append(line, p, u);
+      if (h.received && h.received.length) {
+        const d = document.createElement("details");
+        d.className = "hook-received";
+        const sum = document.createElement("summary");
+        sum.textContent = "Signed instructions received (last " + h.received.length + ")";
+        d.append(sum);
+        for (const c of h.received) {
+          const when = document.createElement("div");
+          when.style.opacity = ".6";
+          when.textContent = new Date(c.at).toLocaleString() + " · " + c.delivery;
+          const pre = document.createElement("pre");
+          pre.textContent = c.instructions;
+          d.append(when, pre);
+        }
+        li.append(d);
+      }
       ul.appendChild(li);
     }
   }
@@ -17366,12 +17537,13 @@
     if (!prompt) { $("hookErr").textContent = "a prompt is required"; return; }
     let r;
     try {
-      r = await fetch("/webhooks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: active.sessionId, name, prompt }) });
+      const trustedSource = $("hookSource").value.trim();
+      r = await fetch("/webhooks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: active.sessionId, name, prompt, ...(trustedSource ? { trustedSource } : {}) }) });
     } catch { $("hookErr").textContent = "server unreachable"; return; }
     let j = null;
     try { j = await r.json(); } catch { /* non-JSON body */ }
     if (!r.ok) { $("hookErr").textContent = (j && j.error) || "could not create (" + r.status + ")"; return; }
-    $("hookName").value = ""; $("hookPrompt").value = "";
+    $("hookName").value = ""; $("hookPrompt").value = ""; $("hookSource").value = "";
     revealHookToken(j);
     renderHooks();
   });
@@ -18045,7 +18217,7 @@
   // the reason, rather than a control that silently snaps back.
   function applyAdminOnlyControls(amAdmin) {
     const why = amAdmin ? "" : "Admin only";
-    for (const id of ["autoUpdateChk", "updChannelSel", "permModeSel", "ledgerChk", "paceGuardChk", "restartAllBtn", "reloginBtn", "sttModelSel", "sttLangSel"]) {
+    for (const id of ["autoUpdateChk", "updChannelSel", "permModeSel", "ledgerChk", "paceGuardChk", "trustedSourcesBtn", "restartAllBtn", "reloginBtn", "sttModelSel", "sttLangSel"]) {
       const el = $(id);
       if (!el) continue;
       el.disabled = !amAdmin;

@@ -277,6 +277,56 @@ Enter to skip; you can add it later from the web UI).
   gives is the address the cockpit was last opened at in a browser;
   `SHADOK_PUBLIC_URL=https://…` sets it explicitly. `SHADOK_AGENT_WEBHOOKS=0`
   goes back to webhooks only a person can create.
+
+  **Signed webhooks — a sender that may give instructions.** By default
+  everything in a call is untrusted data. An admin can approve a sender as a
+  **trusted source** (version menu → *Trusted webhook sources…*): shadok
+  generates its key, shows it once, and you choose which groups' agents may use
+  it (none by default). A webhook then names it (the panel's *Trusted source*
+  field, `trustedSource` on `POST /webhooks`, or `webhook.mjs add --source`),
+  and from that moment **only signed calls are accepted**:
+
+  ```
+  POST /hooks/<id>
+  Authorization: Bearer <the webhook's token>
+  X-Shadok-Timestamp: <Unix time, seconds>
+  X-Shadok-Delivery: <id of this send: letters, digits, . _ - , up to 128>
+  X-Shadok-Signature: v1=<hex HMAC-SHA256(key, "v1:<timestamp>:<delivery>:<webhook id>:<raw body>")>
+
+  {"instructions": "…", "data": …}
+  ```
+
+  `instructions` (text, ≤8000 characters) reaches the agent as something to
+  follow; `data` (optional, any JSON) stays fenced and untrusted. No other field
+  is allowed. The HMAC key is the whole `whs_…` string, and the signature covers
+  the body bytes exactly as sent. Test vector (the key is fictitious):
+
+  ```
+  key        whs_test_key_0000000000000000000000000000
+  timestamp  1767225600
+  delivery   send-0001
+  webhook id 11111111-2222-3333-4444-555555555555
+  body       {"instructions":"Summarise the message.","data":{"event":"mail.received","id":"42"}}
+  signature  v1=172e08f152723083bb958605aa0ac4256c2749c5c7c8e258ad6e103d8dae98d3
+  ```
+
+  | Answer | When |
+  |---|---|
+  | `202` | accepted; `duplicate: true` if this delivery id was already accepted in the last 24 h (no second turn) |
+  | `401` | signature missing or wrong, or timestamp more than 5 minutes off |
+  | `403` | the source is disabled, deleted or not allowed to this agent's group |
+  | `400` | not a JSON object, unknown field, `instructions` missing or not text |
+  | `413` | `instructions` too long |
+
+  `404` and `429` keep their meaning. `202` means accepted, not run: as for any
+  webhook, a turn that then fails (pace guard, agent gone) is not retried, and
+  resending the same delivery id is ignored. Rotate without a cut: *New key*,
+  move the sender, *Retire old key*. Disabling a source or retiring a key also
+  drops the signed calls still queued. The instructions received are kept (last
+  5) in the webhook's panel. Whoever holds the key can instruct every agent
+  wired to the source — it grants those agents no extra permission. Note the
+  limit: on an instance where agents run as the cockpit's own user, the key
+  files are protected from other users, not from those agents.
 - **Per-agent stats** — the agent's ⋯ menu has a **📊 Stats** view: token usage
   over the last hour / 24 h / 7 days / 30 days, in two columns — **not cached**
   (input + output) and **cached** (cache read + cache write), each with its own
