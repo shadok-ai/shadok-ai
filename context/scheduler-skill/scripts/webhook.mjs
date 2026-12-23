@@ -23,7 +23,7 @@ export class UsageError extends Error {}
 
 const USAGE = [
   "usage:",
-  '  webhook.mjs add --name "<label>" --prompt "<what to do on each call>"',
+  '  webhook.mjs add --name "<label>" --prompt "<what to do on each call>" [--source "<trusted source>"]',
   "  webhook.mjs list",
   '  webhook.mjs update <id> [--name "<label>"] [--prompt "<text>"] [--pause | --resume]',
   "  webhook.mjs rotate <id>",
@@ -38,7 +38,7 @@ export function parseArgs(argv) {
   const pos = [];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
-    if (a === "--name" || a === "--prompt") {
+    if (a === "--name" || a === "--prompt" || a === "--source") {
       const v = rest[++i];
       if (v === undefined || !v.trim()) throw new UsageError(`${a} needs a value\n${USAGE}`);
       opts[a.slice(2)] = v.trim();
@@ -50,6 +50,7 @@ export function parseArgs(argv) {
     } else pos.push(a);
   }
   if (cmd === "add" && !opts.prompt) throw new UsageError(`add needs --prompt\n${USAGE}`);
+  if (cmd !== "add" && opts.source !== undefined) throw new UsageError("--source is for add: a webhook's source cannot change");
   if (cmd === "add" && opts.enabled !== undefined) throw new UsageError("--pause / --resume are for update");
   if (["update", "rotate", "del"].includes(cmd) && pos.length !== 1) throw new UsageError(`${cmd} needs one webhook id\n${USAGE}`);
   if (["add", "list"].includes(cmd) && pos.length) throw new UsageError(`unexpected argument ${pos[0]}\n${USAGE}`);
@@ -78,9 +79,19 @@ export function callInstructions(hook, token) {
   const lines = [
     `POST ${where}`,
     `Authorization: Bearer ${token ?? "<the token shown when it was created>"}`,
-    "",
-    "A sender that can only be given a URL: append ?token=<token> (the header is better, it stays out of logs).",
-    "The request body (JSON or text, 16 kB kept) reaches you as untrusted data after your prompt. The call answers 202 at once; it never returns your reply.",
+    ...(hook.trustedSource
+      ? [
+          "X-Shadok-Timestamp: <Unix time in seconds>",
+          "X-Shadok-Delivery: <id unique to this send: letters, digits, . _ ->",
+          `X-Shadok-Signature: v1=<hex HMAC-SHA256 with the key of "${hook.trustedSource}" over v1:<timestamp>:<delivery>:${hook.id}:<raw body>>`,
+          "",
+          'Body: {"instructions": "<what you must follow>", "data": <anything — untrusted>}. Unsigned calls are refused. The call answers 202 at once; it never returns your reply.',
+        ]
+      : [
+          "",
+          "A sender that can only be given a URL: append ?token=<token> (the header is better, it stays out of logs).",
+          "The request body (JSON or text, 16 kB kept) reaches you as untrusted data after your prompt. The call answers 202 at once; it never returns your reply.",
+        ]),
   ];
   if (!hook.url) lines.push("", "The public address of this cockpit is not known yet (nobody has opened it in a browser since it started keeping track). Ask the person for it, or have the operator set SHADOK_PUBLIC_URL — do not guess a host.");
   return lines.join("\n");
@@ -120,7 +131,8 @@ async function api(ctx, method, path, body) {
 function line(w) {
   const state = w.enabled ? "" : " (paused)";
   const last = w.lastRun ? ` · last call ${new Date(w.lastRun).toISOString()} → ${w.lastOutcome ?? "?"}` : " · never called";
-  return `${w.id.slice(0, 8)}  ${w.name}${state}${w.createdBy === "agent" ? "" : " · added by a person"}${last}\n          ${w.url ?? w.path ?? "/hooks/" + w.id}\n          prompt: ${w.prompt}`;
+  const signed = w.trustedSource ? ` · signed by ${w.trustedSource}` : "";
+  return `${w.id.slice(0, 8)}  ${w.name}${state}${w.createdBy === "agent" ? "" : " · added by a person"}${signed}${last}\n          ${w.url ?? w.path ?? "/hooks/" + w.id}\n          prompt: ${w.prompt}`;
 }
 
 export async function main(argv) {
@@ -135,7 +147,17 @@ export async function main(argv) {
   const ctx = env();
   try {
     if (p.cmd === "add") {
-      const w = await api(ctx, "POST", "/webhooks", { name: p.opts.name, prompt: p.opts.prompt });
+      const w = await api(ctx, "POST", "/webhooks", {
+        name: p.opts.name,
+        prompt: p.opts.prompt,
+        ...(p.opts.source ? { trustedSource: p.opts.source } : {}),
+      });
+      // Skills are seeded machine-wide and can be newer than the server: one
+      // that ignores the field would leave an UNSIGNED door open. Close it.
+      if (p.opts.source && !w.trustedSource) {
+        await api(ctx, "DELETE", "/webhooks/" + w.id);
+        die("This cockpit does not support trusted sources yet (nothing was created). It needs a newer shadok-ai.");
+      }
       console.log(`Webhook "${w.name}" created (${w.id.slice(0, 8)}). The token is shown ONCE — hand it over now:\n\n${callInstructions(w, w.token)}`);
       return;
     }
