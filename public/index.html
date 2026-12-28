@@ -1250,6 +1250,21 @@
     border: 1px solid currentColor; border-radius: 4px;
     background: transparent; color: inherit;
   }
+  /* The WhatsApp link is down (public/wa-panel.js, waBanner): same top strip;
+     red once nothing will be retried, amber while it is still retrying. */
+  #waDownBanner {
+    flex: 0 0 auto; width: 100%; z-index: 1000;
+    font-family: var(--sans); font-size: 12px;
+    padding: 6px 12px;
+    display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap;
+  }
+  #waDownBanner.wait { background: var(--amber); color: var(--on-accent); }
+  #waDownBanner.err { background: #b91c1c; color: #fff; }
+  #waDownBanner button {
+    font: inherit; cursor: pointer; padding: 2px 10px;
+    border: 1px solid currentColor; border-radius: 4px;
+    background: transparent; color: inherit;
+  }
   /* The LinkedIn draft card in the chat: the dialog skin, the text kept as written. */
   .turn.social-draft .sd-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; padding: 8px 10px; border-left: 2px solid var(--amber); background: var(--bg); }
   .turn.social-draft .sd-actions { display: flex; gap: 8px; justify-content: flex-end; }
@@ -5203,7 +5218,8 @@
   import { pickChannelSource, dirKey, serverSwapped } from "/channel-store.js?v=__ASSET_V__";
   import { MODEL_CHOICES, composeModel } from "/model-choice.js?v=__ASSET_V__";
   import { EFFORT_CHOICES, effortLabel } from "/effort-choice.js?v=__ASSET_V__";
-  import { waPanelModel, waGuestsModel, waAllowModel, waRefusedModel } from "/wa-panel.js?v=__ASSET_V__";
+  import { waPanelModel, waGuestsModel, waAllowModel, waRefusedModel, waBanner } from "/wa-panel.js?v=__ASSET_V__";
+  window.waBanner = waBanner;
   window.waRefusedModel = waRefusedModel;
   window.waPanelModel = waPanelModel;
   window.waGuestsModel = waGuestsModel;
@@ -5680,6 +5696,7 @@
     toggleProfile: (s) => s,
     // No banner until the module lands: the check re-runs on bridge-ready.
     accountBanners: () => [],
+    waBanner: () => null,
     logEntryLine: (e) => String((e && e.outcome) || ""),
     // The Shadok's voice (shadok-soul.js): before the module lands it says the
     // classic line, one maxim, and the empty state's thought stays empty (hidden).
@@ -18243,6 +18260,7 @@
     const amAdmin = me?.role === "admin";
     const tgb = $("telegramBtn"); if (tgb) tgb.hidden = !amAdmin;
     const wab = $("whatsappBtn"); if (wab) wab.hidden = !amAdmin;
+    if (amAdmin) startWaBanner();
     applyAdminOnlyControls(amAdmin);
     const mf = $("mirrorField"); if (mf) mf.hidden = !amAdmin;
     // No password on this instance means no session at all: nothing to name and
@@ -20098,6 +20116,8 @@
       const r = await pollFetch("/whatsapp");
       const body = await r.json().catch(() => ({}));
       view = r.ok ? body : { phase: "unavailable", reason: body.error || `the server answered ${r.status}` };
+      // A Retry or a Relink from the panel clears the strip at once, not a minute later.
+      if (r.ok) paintWaBanner(body);
     } catch {
       view = { phase: "unavailable", reason: "the server cannot be reached" };
     }
@@ -20133,6 +20153,67 @@
     refreshWhatsApp();
   }
   $("whatsappBtn").addEventListener("click", openWhatsApp);
+
+  // ── WhatsApp down banner ───────────────────────────────────────────────
+  // The panel says the link is down only to someone who opens it, and a dead
+  // link is silent: strangers write and nobody answers. So an admin's page
+  // polls GET /whatsapp once a minute and shows a top strip while the link is
+  // lost (public/wa-panel.js, waBanner). A dismissal lasts for this browser
+  // session and THIS outage only (its key carries the outage's instant).
+  const WA_DISMISSED = "cp.waBannerDismissed";
+  let waBannerTimer = null;
+  // The page's own copy: where sessionStorage throws (private mode), a dismissal
+  // must still outlive the next poll.
+  const waDismissedHere = [];
+  function waBannerDismissed() {
+    let stored = [];
+    try { stored = JSON.parse(sessionStorage.getItem(WA_DISMISSED) || "[]"); } catch { /* private mode */ }
+    return [...(Array.isArray(stored) ? stored : []), ...waDismissedHere];
+  }
+  function paintWaBanner(view) {
+    const now = typeof view?.now === "number" ? view.now : Date.now();
+    const b = window.waBanner(view, now);
+    let el = document.getElementById("waDownBanner");
+    if (!b || waBannerDismissed().includes(b.key)) { if (el) el.remove(); return; }
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "waDownBanner";
+      el.setAttribute("role", "status");
+      // First child → above the header in the flex chassis, not floating over it.
+      document.body.insertBefore(el, document.body.firstChild);
+    }
+    el.className = b.tone;
+    const span = document.createElement("span");
+    span.textContent = b.text;
+    const open = document.createElement("button");
+    open.type = "button";
+    open.textContent = "Open WhatsApp";
+    open.addEventListener("click", openWhatsApp);
+    const x = document.createElement("button");
+    x.type = "button";
+    x.textContent = "Dismiss";
+    x.addEventListener("click", () => {
+      waDismissedHere.push(b.key);
+      try { sessionStorage.setItem(WA_DISMISSED, JSON.stringify(waBannerDismissed().slice(-20))); } catch { /* private mode: dismissed for this page only */ }
+      el.remove();
+    });
+    el.replaceChildren(span, open, x);
+  }
+  async function refreshWaBanner() {
+    // Its own in-flight key: the panel's poll shares the URL, and two readers of
+    // one Response would fight over its body.
+    const r = await pollFetch("/whatsapp", { key: "wa-banner" }).catch(() => null);
+    // An unreachable server or a refusal is not news about WhatsApp: keep what is shown.
+    if (!r || !r.ok) return;
+    const view = await r.json().catch(() => null);
+    if (view) paintWaBanner(view);
+  }
+  function startWaBanner() {
+    if (waBannerTimer) return;
+    waBannerTimer = setInterval(refreshWaBanner, 60_000);
+    refreshWaBanner();
+  }
+  window.addEventListener("shadok-bridge-ready", () => { if (waBannerTimer) refreshWaBanner(); });
   $("whatsappClose").addEventListener("click", closeWhatsApp);
   $("whatsappOverlay").addEventListener("click", (e) => { if (e.target === $("whatsappOverlay")) closeWhatsApp(); });
   $("waLink").addEventListener("click", () => waRequest("POST"));

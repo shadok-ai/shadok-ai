@@ -251,3 +251,56 @@ export function waRefusedModel(view, now) {
   });
   return { show: rows.length > 0, rows };
 }
+
+/**
+ * A reconnect shorter than this is the link working as designed — WhatsApp
+ * drops idle sockets and the link takes them back on its own — so it earns no
+ * banner. Past it, the number is not receiving and someone should know.
+ */
+export const WA_BANNER_GRACE_MS = 2 * 60_000;
+
+/**
+ * The top-of-page strip that tells an admin the WhatsApp link is down while
+ * the panel is CLOSED — the panel only says it to someone who opens it, and a
+ * dead link is silent by nature: strangers write and nobody answers.
+ *
+ * Only a number that WAS linked can be down: unlinked, linking, installing and
+ * unavailable (no WhatsApp on this instance at all) are not an outage. `key`
+ * names THIS outage (phase + its instant), so a dismissal lasts until the next
+ * one rather than for good.
+ *
+ * @param {Record<string, any> | null | undefined} view `GET /whatsapp`
+ * @param {number} now the server's clock (`view.now`)
+ * @returns {{ key: string, tone: "wait"|"err", text: string } | null}
+ */
+export function waBanner(view, now) {
+  const v = view && typeof view === "object" ? view : {};
+  const acct = v.account ? ` (${who(v.account)})` : "";
+  switch (v.phase) {
+    case "reconnecting": {
+      if (typeof v.lostAt !== "number" || now - v.lostAt < WA_BANNER_GRACE_MS) return null;
+      return {
+        key: `reconnecting:${v.lostAt}`,
+        tone: "wait",
+        text: `WhatsApp${acct} lost its connection ${agoText(v.lostAt, now)} and is still retrying — messages are not received meanwhile.`,
+      };
+    }
+    case "logged-out":
+      return {
+        key: `logged-out:${v.at}`,
+        tone: "err",
+        text: `WhatsApp${acct} was unlinked ${agoText(v.at, now)} — nothing is received any more. Link it again from the WhatsApp panel.`,
+      };
+    case "halted":
+      // A halt before any number was ever linked (the library missing at the
+      // first Link) is a setup step, not an outage.
+      if (!v.account && v.stored !== true) return null;
+      return {
+        key: `halted:${v.at}`,
+        tone: "err",
+        text: `WhatsApp${acct} stopped ${agoText(v.at, now)} and will not retry on its own — nothing is received. Open the WhatsApp panel to retry.`,
+      };
+    default:
+      return null;
+  }
+}
