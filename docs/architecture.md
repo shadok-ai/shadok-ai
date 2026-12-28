@@ -1160,6 +1160,45 @@ and the ledger reflex. Design:
   the one place it learns a visitor's claimed name is unverified. The role now
   has to say so.
 
+## Final message only (`src/final-only.ts`, `finalOnlyOn` in `src/groups.ts`)
+
+An External group can have its doors pass on only each turn's final message.
+Design: `docs/superpowers/specs/2026-12-28-final-message-only-design.md`.
+
+- **Why on the way out.** The notes an agent writes before a command were
+  already forbidden by the prompt, in two places, and still came back in about
+  one conversation in eight where they could happen. No wording reaches 100 %,
+  so the filter is in the bridges, which see every frame anyway.
+- **Stored** as `finalOnly: true` on the group row, written only by
+  `PUT /groups/final-only` (`finalOnlyWriteFlow`, the twin of
+  `cockpitPromptWriteFlow`) and carried by `mergeGroupsPut`'s spread of the
+  stored row like `cockpitPrompt`. Read by `sessionFinalOnly` (`server.ts`) —
+  the channel row's group — and handed to both bridges as `finalOnly`.
+- **The rule** is a pure per-turn buffer, `finalOnlyTurn()`: a `stream-text`
+  joins the current segment; a `stream-tool` closes it (its blocks are counted
+  as withheld) — except `AskUserQuestion`, whose preceding text is the
+  question's context and is returned to send at once (the WhatsApp bridge also
+  flushes on `dialog`, whichever frame comes first); `finish()` sends the
+  segment, or the turn's last block when the segment is empty, or nothing when
+  the final word was the sentinel. `drop()` empties it.
+- **Two frames the bridges needed.** The tail drops a `NOTHING TO SHOW` block
+  silently, so the buffer could not tell "no final text" (fall back) from "the
+  final text was the sentinel" (send nothing): the server now broadcasts
+  `stream-silent` where it records `lastTurnSilent`. And `turn-done` carries
+  `interrupted: true` when `finishTurn` ends a turn that was interrupted, so a
+  cut-off turn sends none of its notes. Other clients ignore both.
+- **Timing.** A bridge reads the setting at `ready` and at each `working`
+  (a toggle never splits a turn). At `turn-done` it waits `finalGraceMs`
+  (1 s) before sending: the tail polls every 250 ms and the last block can
+  land just after the screen settled. A `working` during that grace flushes
+  first; so does the loopback socket closing. The widget sends `done` WITH
+  the flush, so its "working" state lasts until the answer; WhatsApp's typing
+  beat already ran to `turn-done`.
+- **What it does not change.** Files, questions, notices, a member's prompt
+  echoed to the person, and every group without the flag.
+- **Not built.** The cockpit does not mark which blocks were kept back; the
+  server log counts them per turn.
+
 ## The first-run script of an external group (`src/guest-init.ts`)
 
 A shell script the operator writes once per External group, run for every new
@@ -3889,6 +3928,7 @@ The per-file index with every war story and invariant citation. `CLAUDE.md` carr
 | `src/wa-transport.ts` | The seam (`WaTransport`, `WaTransportFactory`) and the session directory: `waSessionDir`, `ensureSessionDir` (0700 re-asserted, symlink refused), `rememberAccount` / `storedAccount` (its own `account.json`, never the library's files), `wipeSession` (never follows a symlink out). |
 | `src/wa-fake.ts` | The scripted fake transport: QR rotation, restart-required after `scan`, silent resume, `removeFromPhone`, `goSilent` (one socket) and `offline`/`online` (every socket), a logout that can fail. Unit tests, and `SHADOK_WA_FAKE=1` on a side instance. |
 | `src/whatsapp.ts` | `startWhatsApp` — the instance's handle: one transport at most, the backoff, the tick, the attempt watchdog, the boot breaker (`RESUME_MARK`), link / retry / cancel / unlink (every phase). Invariant 75. Step 2: `onMessage` / `onConnected` listeners, `account()` (the linked number, device dropped, also from a stored session), `sendText` / `setTyping` / `resolveLid` / `resolvePn` through the current transport only while connected, `whenConnected(ms)`. |
+| `src/final-only.ts` | `finalOnlyTurn()` — the per-turn buffer behind an External group's "Send only the final message": text after the last tool call, else the turn's last block, nothing after `NOTHING TO SHOW` (`stream-silent`), a question's context at once, nothing held on an interrupted or failed turn. Used by both guest bridges. See "Final message only". |
 | `src/wa-bridge.ts` | `startWaBridge` — the WhatsApp guests: one loopback socket per person proving `x-shadok-wa-bridge`, inbox-first delivery, PN→LID re-keying, `sendAllowed` before every send, formatted answers through a per-person queue, preempt, reattach and replay. See "The WhatsApp guests". |
 | `src/wa-allow.ts` | The WhatsApp door's allowlist, pure: `normalizeWaNumber` (international only, a national `0…` refused), `parseWaAllow` (all or nothing), `waAllowOf` (tolerant read of the stored file), `waAllowVerdict` (`open` / `listed` / `refused`, an unknown number refused), `refusalDue` (one refusal line per address per day). See "The WhatsApp guests". Tested. |
 | `src/wa-refused.ts` | Who the WhatsApp allowlist turned away: `noteRefused` (one row per sender, counted, capped at 200, pure), `withoutListed`, and `openRefusedLog` (`refused.json` beside the inbox, 0600, atomic). Never a message's text. Tested. |
@@ -4090,7 +4130,7 @@ the CLI itself would only warn and silently run at the default), `stop`
 (`sessionId?` — kills a specific channel, so the UI can remove a zombie),
 `ping` (a liveness probe — see `pong`).
 
-**server → client:** `pong` (the answer to `ping`, sent before anything else and NOT counted as activity: after a sleep the browser cannot tell an OPEN socket from one the server dropped while the lid was shut, so `probeLinks` asks, and replaces only the links that stay silent for 8s), `agent-report` (`{id, agent, kind, title, count}` — sent ONLY to admin persons' sockets when an agent files or re-files a report; the client rings once per id+count across tabs and refreshes the Reports badge), `starting` (a FRESH spawn's progress, `step` = `connect` / `workspace` / `claude`, each sent just BEFORE the work it names — `src/spawn-steps.ts`; the page's birth loader, `public/spawn-steps.js`, ticks them off and gives way on `ready` or the refusal; a resume sends none, it has history to show), `ready` (carries `instanceKey` — which instance answers this origin, so a stale tab whose port was taken over detects the swap, invariant 35), `working` (carries `elapsedMs` — how long the turn has been running; the client anchors on the DURATION and never on a server instant, or the stopwatch is off by the whole gap between the two clocks), `turn-done`, `stream-text`,
+**server → client:** `pong` (the answer to `ping`, sent before anything else and NOT counted as activity: after a sleep the browser cannot tell an OPEN socket from one the server dropped while the lid was shut, so `probeLinks` asks, and replaces only the links that stay silent for 8s), `agent-report` (`{id, agent, kind, title, count}` — sent ONLY to admin persons' sockets when an agent files or re-files a report; the client rings once per id+count across tabs and refreshes the Reports badge), `starting` (a FRESH spawn's progress, `step` = `connect` / `workspace` / `claude`, each sent just BEFORE the work it names — `src/spawn-steps.ts`; the page's birth loader, `public/spawn-steps.js`, ticks them off and gives way on `ready` or the refusal; a resume sends none, it has history to show), `ready` (carries `instanceKey` — which instance answers this origin, so a stale tab whose port was taken over detects the swap, invariant 35), `working` (carries `elapsedMs` — how long the turn has been running; the client anchors on the DURATION and never on a server instant, or the stopwatch is off by the whole gap between the two clocks), `turn-done` (`interrupted: true` when the turn it ends was interrupted — a guest door holding the turn's text then sends none of it, `src/final-only.ts`), `stream-silent` (the tail dropped a `NOTHING TO SHOW` block; only the guest bridges read it), `stream-text`,
 `stream-tool` (carries `files` — `{path,name,image,video}[]` — when it's a `SendUserFile`, so the client renders a download / inline-image / inline-video card instead of a folded tool line, and Telegram uploads them), `stream-result`, `stream-bash` (`command` then `output`/`isError` — a shell-mode exchange read from the transcript), `history` (whose turns may be `role:"file"` for a delivered file, or `role:"bash"` for a shell-mode exchange; with `delta: true` it is only the turns from the one holding the tab's `since` ids, inclusive — `historyDelta`, `src/history-delta.ts` — and the page replaces from that turn's bubble on instead of rebuilding the chat. A reconnect, a laptop wake or a phone back from another app, used to re-send the WHOLE transcript and tear the chat down to rebuild it; a delta it cannot place makes the page reconnect once asking for everything), `dialog` (question, options, `multi`, optional `body` — the box's own text, invariant 43 — and optional `preface`), `screen`, `tokens`,
 `context`, `background` (`shells` + `monitors` — what the pane reports still running; live only, never stored, like the context percentage), `parent` (the parent channel changed — broadcast, so every tab follows),
 `profile` (the `{profile, applied}` pair — desired vs the one the running process

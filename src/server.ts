@@ -255,6 +255,8 @@ import {
   groupMoveRefusal,
   cockpitPromptOff,
   cockpitPromptWriteFlow,
+  finalOnlyOn,
+  finalOnlyWriteFlow,
   type Viewer,
   type Group,
   isAgentViewer,
@@ -6751,6 +6753,34 @@ app.put("/groups/cockpit-prompt", (req, res) => {
   res.json({ off: flow.off });
 });
 
+// Whether a guest door of an EXTERNAL group sends only each turn's final
+// message (`src/final-only.ts`). Same gate as the cockpit prompt: it changes
+// what every stranger of that group reads.
+app.get("/groups/final-only", (req, res) => {
+  const me = accountAdmin(req, res, false, "read a group's door settings");
+  if (!me) return;
+  const g = loadGroups().find((x) => x.id === String(req.query.group ?? ""));
+  if (!g || g.nature !== "external" || !canSeeGroup(g, viewerFor(me))) return res.status(404).json({ error: "unknown group" });
+  res.json({ on: g.finalOnly === true });
+});
+
+app.put("/groups/final-only", (req, res) => {
+  const me = accountAdmin(req, res, true, "change a group's door settings");
+  if (!me) return;
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  const flow = finalOnlyWriteFlow({ groups: loadGroups(), group: b.group, on: b.on, viewer: viewerFor(me) });
+  if (!flow.ok) return res.status(flow.status).json({ error: flow.error });
+  saveGroups(flow.groups);
+  console.log(`groups: final-message-only of group ${String(b.group).slice(0, 8)} turned ${flow.on ? "on" : "off"} by ${me.name}`);
+  res.json({ on: flow.on });
+});
+
+/** Does this session's door send only each turn's final message? Read live. */
+function sessionFinalOnly(sessionId: string | null): boolean {
+  if (!sessionId) return false;
+  return finalOnlyOn(loadGroups(), loadChannels().find((c) => c.sessionId === sessionId)?.group ?? null);
+}
+
 // The first-run script of an EXTERNAL group (`src/guest-init.ts`): run once
 // for each new conversation, as that conversation's Unix user. It is a program
 // that will run with a profile's secrets, so who reaches it is `guestInitCaller`.
@@ -9522,6 +9552,7 @@ function startWhatsAppHandle(): void {
     mediaDirFor: mediaDirForSession,
     readAgentFile: readSessionFile,
     multiTenant: DEPLOYMENT_MODE === "multi-tenant",
+    finalOnly: sessionFinalOnly,
   });
 }
 
@@ -10012,6 +10043,7 @@ function widgetBridge(): WidgetBridge {
     channels: { load: loadChannels, upsert: upsertChannel },
     isExternalGroup: (id) => loadGroups().find((g) => g.id === id)?.nature === "external",
     isLive: (id) => sessions.has(id),
+    finalOnly: sessionFinalOnly,
     history: (id) => {
       const ch = loadChannels().find((c) => c.sessionId === id);
       if (!ch?.cwd) return [];
@@ -13445,6 +13477,9 @@ function startContentTail(s: Live): void {
       // The turn's answer was the placeholder. Recorded here because it is the
       // only place that still sees it — the tail drops the block itself.
       s.lastTurnSilent = true;
+      // A guest door holding a turn's text (`src/final-only.ts`) must know the
+      // final word was the sentinel, or it would fall back to an earlier note.
+      broadcast(s, { type: "stream-silent" });
       return;
     }
     if (e.kind === "text") {
@@ -14002,7 +14037,9 @@ async function finishTurn(s: Live) {
       // Forget the answered question: asking the SAME one again later must
       // still reach the clients, and the dedup key would otherwise swallow it.
       s.lastDialogKey = null;
-      broadcast(s, { type: "turn-done", sessionId: s.id });
+      // `interrupted`: a door holding the turn's text sends none of it — a
+      // working note must not stand in for the answer that was cut off.
+      broadcast(s, { type: "turn-done", sessionId: s.id, ...(s.interruptedAt ? { interrupted: true } : {}) });
       maybeScheduleRetry(s);
       // A turn that said nothing (a quiet cron: NOTHING TO SHOW) wakes nobody.
       if (!s.lastTurnSilent) pushAttention(s, "done", s.recentTexts[s.recentTexts.length - 1] ?? "");

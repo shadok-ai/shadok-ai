@@ -45,7 +45,7 @@ class Fake implements SocketLike {
 
 type Row = { sessionId: string; group?: string | null; name?: string; web?: WebBinding | null };
 
-function rig(over: { widgets?: Widget[]; rows?: Row[]; live?: string[]; clock?: { t: number } } = {}) {
+function rig(over: { widgets?: Widget[]; rows?: Row[]; live?: string[]; clock?: { t: number }; finalOnly?: boolean } = {}) {
   const widget: Widget = {
     id: W, name: "Site", enabled: true, group: "g1", profile: "Helper",
     origins: ["https://example.org"], createdAt: 1, title: "Help", welcome: "Hello there",
@@ -79,6 +79,8 @@ function rig(over: { widgets?: Widget[]; rows?: Row[]; live?: string[]; clock?: 
     now: () => state.clock.t,
     log: (l) => state.logs.push(l),
     dialogGraceMs: 5,
+    finalOnly: () => over.finalOnly === true,
+    finalGraceMs: 10,
   });
   const visit = (address = ADDR) => {
     const ws = new Fake();
@@ -450,4 +452,53 @@ test("typed text answers an own-answer option only", () => {
   assert.equal(up.sent.length, before);
   ws.recv({ type: "answer", n: 2, text: "  Enterprise  " });
   assert.deepEqual(up.sent.at(-1), { type: "freetext", n: 2, text: "Enterprise" });
+});
+
+// ── final message only (src/final-only.ts) ─────────────────────────────────
+test("final message only: the visitor gets the answer, not the note before a command, and `done` comes with it", async () => {
+  const { admitted, state } = rig({ finalOnly: true });
+  const { ws, up } = admitted();
+  up.recv({ type: "working" });
+  up.recv({ type: "stream-text", text: "Service available and linked: read the skill." });
+  up.recv({ type: "stream-tool", name: "Bash" });
+  up.recv({ type: "stream-text", text: "Here you go." });
+  up.recv({ type: "turn-done" });
+  const after = () => ws.sent.slice(ws.types().indexOf("token") + 1);
+  assert.deepEqual(after(), [{ type: "working" }], "nothing until the grace is over — `working` still shows");
+  await tick();
+  assert.deepEqual(after(), [{ type: "working" }, { type: "text", markdown: "Here you go." }, { type: "done" }]);
+  assert.ok(state.logs.some((l) => /kept from the visitor/.test(l)));
+});
+
+test("final message only: a question's context reaches the visitor with the question; NOTHING TO SHOW ends silent", async () => {
+  const { admitted } = rig({ finalOnly: true });
+  const { ws, up } = admitted();
+  up.recv({ type: "working" });
+  up.recv({ type: "stream-text", text: "Checking." });
+  up.recv({ type: "stream-tool", name: "Bash" });
+  up.recv({ type: "stream-text", text: "Two slots are free." });
+  up.recv({ type: "stream-tool", name: "AskUserQuestion" });
+  up.recv({ type: "dialog", question: "Which one?", multi: false, options: [{ n: 1, label: "Monday" }, { n: 2, label: "Tuesday" }] });
+  await tick();
+  const texts = () => ws.sent.filter((f) => f.type === "text").map((f) => f.markdown);
+  assert.deepEqual(texts(), ["Two slots are free."]);
+  assert.equal(ws.last("dialog")?.question, "Which one?");
+  up.recv({ type: "working" });
+  up.recv({ type: "stream-text", text: "Booking." });
+  up.recv({ type: "stream-tool", name: "Bash" });
+  up.recv({ type: "stream-silent" });
+  up.recv({ type: "turn-done" });
+  await tick();
+  assert.deepEqual(texts(), ["Two slots are free."]);
+  assert.equal(ws.sent.at(-1).type, "done");
+});
+
+test("final message only: an interrupted turn ends at once and sends nothing held", () => {
+  const { admitted } = rig({ finalOnly: true });
+  const { ws, up } = admitted();
+  up.recv({ type: "working" });
+  up.recv({ type: "stream-text", text: "Half an answer" });
+  up.recv({ type: "turn-done", interrupted: true });
+  assert.equal(ws.sent.filter((f) => f.type === "text").length, 0);
+  assert.equal(ws.sent.at(-1).type, "done");
 });

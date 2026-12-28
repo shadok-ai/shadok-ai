@@ -1287,6 +1287,31 @@ from shadok.
 - `SHADOK_PILOT_PROMPT=0` is the instance-wide switch for the pilot prompt;
   this is the per-group one.
 
+### Final message only (optional): keep an agent's working notes from the person
+
+An agent sometimes writes a short note before running a command ("Service
+available and linked: read the skill."). On a door, every block of text it
+writes goes to the person as it is written, so they read that technical line,
+often in the wrong language, before the answer. In an external group's
+settings, an admin can tick **Send only the final message of each turn**:
+
+- the person (WhatsApp, the web widget) gets only what the agent writes
+  **after its last command** in the turn, all of it, in order;
+- when nothing is written after the last command, the turn's **last** text
+  goes, so an answer written before a closing command is never lost;
+- a turn whose final word is `NOTHING TO SHOW` sends **nothing**;
+- the text just before a **question** goes with the question, at once; files
+  still go as they are handed over;
+- a turn that is **cut off** (the person wrote again, or someone interrupted it
+  from the cockpit) or **fails** sends none of its notes — the usual error
+  line is said instead.
+
+The notes stay in the cockpit as they always were, and the server log counts
+what was kept back. The typing indicator (WhatsApp) and the "working" dots
+(widget) last until the final message. Off by default; takes effect from the
+next turn. `GET`/`PUT /groups/final-only` (`{group, on}`), admin only, from
+the browser.
+
 ### First-run script (optional): prepare a guest's account before its agent's first message
 
 An **External** group can carry a shell script that runs once for each new

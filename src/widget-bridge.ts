@@ -15,6 +15,7 @@ import {
   widgetOwnNotice,
 } from "./web-guests.js";
 import { type Widget, widgetOpen } from "./widgets.js";
+import { finalOnlyTurn, type FinalOnlyTurn } from "./final-only.js";
 
 /**
  * The web widget's bridge: one visitor socket (`/widget/ws`) on one side, one
@@ -71,6 +72,11 @@ export interface WidgetBridgeDeps {
   log?: (line: string) => void;
   /** How long a question waits for the tool call that names it (see `onDialog`). */
   dialogGraceMs?: number;
+  /** Does this agent's group send only each turn's final message
+   *  (`src/final-only.ts`)? Read at each turn's start. Absent = never. */
+  finalOnly?: (sessionId: string | null) => boolean;
+  /** How long a finished turn waits for a last text block still on its way. */
+  finalGraceMs?: number;
 }
 
 export interface WidgetBridge {
@@ -108,6 +114,11 @@ interface Visitor {
   dialog: Dialog | null;
   dialogTimer?: ReturnType<typeof setTimeout>;
   closed: boolean;
+  /** This turn's text, held while the group sends only the final message. */
+  final: FinalOnlyTurn;
+  finalOn: boolean;
+  /** The flush scheduled by `turn-done`; `done` is sent with it. */
+  finalTimer?: ReturnType<typeof setTimeout>;
 }
 
 const parse = (raw: unknown): any => {
@@ -128,6 +139,7 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
   const log = d.log ?? ((l: string) => console.log(l));
   let lastTicketLog = -Infinity;
   const grace = d.dialogGraceMs ?? 1500;
+  const finalGraceMs = d.finalGraceMs ?? 1_000;
   const visitors = new Set<Visitor>();
 
   const out = (v: Visitor, frame: object) => {
@@ -137,6 +149,33 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
     } catch {
       /* the visitor is gone; their close handler cleans up */
     }
+  };
+  const finalOnlyFor = (v: Visitor) => {
+    try {
+      return d.finalOnly?.(v.sessionId) === true;
+    } catch {
+      return false;
+    }
+  };
+  /** The held turn's final message, then `done` — the turn really ends here. */
+  const flushFinal = (v: Visitor) => {
+    clearTimeout(v.finalTimer);
+    v.finalTimer = undefined;
+    const { send, withheld } = v.final.finish();
+    for (const t of send) out(v, { type: "text", markdown: t });
+    if (withheld) log(`widget: ${short(v)} — ${withheld} working note(s) of this turn kept from the visitor (final message only)`);
+    v.busy = false;
+    out(v, { type: "done" });
+  };
+  /** Cut off or failed: nothing held is sent. */
+  const dropFinal = (v: Visitor) => {
+    // A grace still running belongs to a turn that FINISHED: its answer goes.
+    if (v.finalTimer) {
+      flushFinal(v);
+      return;
+    }
+    const n = v.final.drop();
+    if (n) log(`widget: ${short(v)} — an interrupted turn's ${n} held block(s) were not sent (final message only)`);
   };
   const notice = (v: Visitor, kind: WidgetNotice) => {
     const text =
@@ -247,14 +286,26 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
           break;
         }
         case "working":
+          // The last turn's final message goes first if its grace still ran.
+          if (v.finalTimer) flushFinal(v);
+          v.finalOn = finalOnlyFor(v);
           v.busy = true;
           out(v, { type: "working" });
           break;
         case "stream-tool":
-          if (typeof m.name === "string") v.lastTool = m.name;
+          if (typeof m.name === "string") {
+            v.lastTool = m.name;
+            // Held: a command ends the segment; a question sends its context.
+            if (v.finalOn) for (const t of v.final.tool(m.name)) out(v, { type: "text", markdown: t });
+          }
           break;
         case "stream-text":
-          if (typeof m.text === "string" && m.text.trim()) out(v, { type: "text", markdown: m.text });
+          if (typeof m.text !== "string" || !m.text.trim()) break;
+          if (v.finalOn) v.final.text(m.text);
+          else out(v, { type: "text", markdown: m.text });
+          break;
+        case "stream-silent":
+          if (v.finalOn) v.final.silent();
           break;
         case "prompt-echo":
           // Someone else spoke in this conversation. The visitor's own message
@@ -267,17 +318,27 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
           break;
         case "turn-done":
           clearTimeout(v.dialogTimer);
-          v.busy = false;
           v.dialog = null;
           v.lastTool = null;
+          if (v.finalOn && m.interrupted !== true) {
+            // The final message after a short grace (a last block may still
+            // be on its way from the tail); `done` goes with it.
+            clearTimeout(v.finalTimer);
+            v.finalTimer = setTimeout(() => flushFinal(v), finalGraceMs);
+            break;
+          }
+          dropFinal(v);
+          v.busy = false;
           out(v, { type: "done" });
           break;
         case "pace-blocked":
+          dropFinal(v);
           v.busy = false;
           notice(v, "pace-blocked");
           out(v, { type: "done" });
           break;
         case "exited":
+          dropFinal(v);
           v.busy = false;
           out(v, { type: "done" });
           break;
@@ -285,6 +346,7 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
           // The agent was CLOSED in the cockpit: the conversation is erased and
           // this visitor's token now matches nothing. Said once; their next
           // message is admitted as a stranger's.
+          dropFinal(v);
           notice(v, "ended");
           forget(v);
           break;
@@ -303,6 +365,7 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
             notice(v, "busy");
             break;
           }
+          dropFinal(v);
           v.busy = false;
           notice(v, m.code === "unresponsive" ? "unresponsive" : "error");
           out(v, { type: "done" });
@@ -312,6 +375,8 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
     });
     const gone = () => {
       if (v.up !== up) return;
+      // A turn that FINISHED before the socket went still owes its answer.
+      if (v.finalTimer) flushFinal(v);
       const waiting = v.busy || v.queue.length > 0;
       v.up = null;
       v.upReady = false;
@@ -478,6 +543,8 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
         lastTool: null,
         dialog: null,
         closed: false,
+        final: finalOnlyTurn(),
+        finalOn: false,
       };
       visitors.add(v);
       ws.on("message", (raw) => {
