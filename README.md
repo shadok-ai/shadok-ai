@@ -327,6 +327,18 @@ Enter to skip; you can add it later from the web UI).
   wired to the source — it grants those agents no extra permission. Note the
   limit: on an instance where agents run as the cockpit's own user, the key
   files are protected from other users, not from those agents.
+
+  **An agent can ask for a source instead.** When the agent deploys the sender
+  itself, it files a request (`webhook.mjs request-source --name … --groups …
+  --secret <VAULT_NAME>`, i.e. `POST /trusted-sources/requests` with its
+  session key). The admins get a report (Telegram DM + Reports panel) linking to
+  `/#trusted-sources`, where the request waits with its groups pre-ticked:
+  *Approve* creates the source and writes its key **straight into the vault**
+  under that name, bound to the asking agent's profile — no one sees it. The
+  agent is told in its conversation and receives the key as an environment
+  variable once it reloads. *Decline* creates nothing. Guests, agents boxed in a
+  restricted peer's space and agents without a profile cannot ask; a request
+  never overwrites an existing secret.
 - **Per-agent stats** — the agent's ⋯ menu has a **📊 Stats** view: token usage
   over the last hour / 24 h / 7 days / 30 days, in two columns — **not cached**
   (input + output) and **cached** (cache read + cache write), each with its own

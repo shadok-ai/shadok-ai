@@ -4883,6 +4883,11 @@
     <div class="modal-body">
       <p class="sec-note">A trusted source can send <strong>instructions</strong> that agents follow, through signed webhook calls. Whoever holds its key can instruct every agent wired to it: give it only to a server you control. It grants those agents no extra permission.</p>
       <div id="tsReveal" class="hook-reveal" hidden></div>
+      <div id="tsRequests" hidden style="border-bottom:1px solid var(--line);margin-bottom:12px;padding-bottom:4px">
+        <span class="label">Asked for by agents</span>
+        <p class="sec-note">Approving creates the source and puts its key straight into the vault, for the asking agent's profile. Nobody sees the key.</p>
+        <ul id="tsReqList"></ul>
+      </div>
       <ul id="tsList"></ul>
       <form id="tsAdd" class="cron-form">
         <div class="field">
@@ -12316,6 +12321,36 @@
       ul.appendChild(li);
     }
   }
+  async function renderSourceRequests() {
+    const all = (await tsCall("GET", "/trusted-sources/requests")) || [];
+    const pending = all.filter((r) => r.status === "pending");
+    const ul = $("tsReqList"); ul.replaceChildren();
+    $("tsRequests").hidden = !pending.length;
+    for (const r of pending) {
+      const li = document.createElement("li"); li.style.display = "block";
+      const head = document.createElement("div");
+      const b = document.createElement("b"); b.textContent = r.name;
+      head.append(b, " — asked by " + r.agent + " (" + new Date(r.requestedAt).toLocaleString() + ")");
+      const meta = document.createElement("div");
+      meta.style.cssText = "opacity:.7;font-size:12px;margin:2px 0";
+      meta.textContent = "Key stored as secret " + r.secret + ", for the profile " + r.profile;
+      li.append(head, meta);
+      if (r.reason) { const why = document.createElement("div"); why.style.cssText = "font-size:13px;margin:4px 0;white-space:pre-line"; why.textContent = r.reason; li.append(why); }
+      const groupsEl = document.createElement("div");
+      groupsEl.className = "ts-groups";
+      groupsEl.append(...tsGroupBoxes(r.groups));
+      const btns = document.createElement("div");
+      btns.className = "hook-actions";
+      const mk = (text, fn) => { const x = document.createElement("button"); x.type = "button"; x.textContent = text; x.addEventListener("click", fn); return x; };
+      btns.append(
+        mk("Decline", async () => { if (await tsCall("POST", "/trusted-sources/requests/" + r.id + "/decline")) { renderSourceRequests(); } }),
+        mk("Approve", async () => { if (await tsCall("POST", "/trusted-sources/requests/" + r.id + "/approve", { groups: tsChecked(groupsEl) })) { renderSourceRequests(); renderSources(); } }),
+      );
+      li.append(groupsEl, btns);
+      ul.appendChild(li);
+    }
+  }
+  window.onSourceRequest = () => { if (!$("tsOverlay").hidden) renderSourceRequests(); };
   async function openTrustedSources() {
     verMenu.hidden = true;
     $("tsErr").textContent = "";
@@ -12327,9 +12362,18 @@
     // The commons is a group like the others here, listed even before any other exists.
     if (!tsGroupList.some((x) => x.id === "main")) tsGroupList.unshift({ id: "main", name: "Public" });
     $("tsGroups").replaceChildren(...tsGroupBoxes([]));
+    renderSourceRequests();
     renderSources();
   }
   $("trustedSourcesBtn").addEventListener("click", openTrustedSources);
+  // The link in an agent's request notification: `/#trusted-sources`.
+  const followSourcesHash = () => {
+    if (location.hash !== "#trusted-sources") return;
+    history.replaceState(null, "", location.pathname + location.search);
+    openTrustedSources();
+  };
+  window.addEventListener("hashchange", followSourcesHash);
+  followSourcesHash();
   // Closing drops the revealed key from the page.
   const closeTrustedSources = () => { $("tsOverlay").hidden = true; $("tsReveal").replaceChildren(); };
   $("tsClose").addEventListener("click", closeTrustedSources);
@@ -12401,6 +12445,9 @@
       case "agent-report":
         // Defined with the Reports panel, further down this script.
         window.onAgentReport?.(msg);
+        break;
+      case "source-request":
+        window.onSourceRequest?.(msg);
         break;
       case "server-reload":
         showUpdateBanner(msg.version);

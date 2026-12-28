@@ -28,17 +28,19 @@ const USAGE = [
   '  webhook.mjs update <id> [--name "<label>"] [--prompt "<text>"] [--pause | --resume]',
   "  webhook.mjs rotate <id>",
   "  webhook.mjs del <id>",
+  '  webhook.mjs request-source --name "<source>" --groups "<group>,<group>" --secret <VAULT_NAME> [--reason "<why>"]',
+  "  webhook.mjs requests",
 ].join("\n");
 
 /** Pure: argv → { cmd, id?, opts }. Throws UsageError on anything unreadable. */
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
-  if (!["add", "list", "update", "rotate", "del"].includes(cmd)) throw new UsageError(USAGE);
+  if (!["add", "list", "update", "rotate", "del", "request-source", "requests"].includes(cmd)) throw new UsageError(USAGE);
   const opts = {};
   const pos = [];
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
-    if (a === "--name" || a === "--prompt" || a === "--source") {
+    if (["--name", "--prompt", "--source", "--groups", "--secret", "--reason"].includes(a)) {
       const v = rest[++i];
       if (v === undefined || !v.trim()) throw new UsageError(`${a} needs a value\n${USAGE}`);
       opts[a.slice(2)] = v.trim();
@@ -49,6 +51,14 @@ export function parseArgs(argv) {
       throw new UsageError(`unknown option ${a}\n${USAGE}`);
     } else pos.push(a);
   }
+  if (cmd === "request-source") {
+    if (!opts.name || !opts.groups || !opts.secret) throw new UsageError(`request-source needs --name, --groups and --secret\n${USAGE}`);
+    if (opts.prompt || opts.source || opts.enabled !== undefined || pos.length) throw new UsageError(`request-source takes only --name, --groups, --secret and --reason\n${USAGE}`);
+    opts.groups = opts.groups.split(",").map((g) => g.trim()).filter(Boolean);
+    return { cmd, opts };
+  }
+  if (opts.groups !== undefined || opts.secret !== undefined || opts.reason !== undefined) throw new UsageError(`--groups, --secret and --reason are for request-source\n${USAGE}`);
+  if (cmd === "requests" && (pos.length || Object.keys(opts).length)) throw new UsageError(`requests takes no argument\n${USAGE}`);
   if (cmd === "add" && !opts.prompt) throw new UsageError(`add needs --prompt\n${USAGE}`);
   if (cmd !== "add" && opts.source !== undefined) throw new UsageError("--source is for add: a webhook's source cannot change");
   if (cmd === "add" && opts.enabled !== undefined) throw new UsageError("--pause / --resume are for update");
@@ -146,6 +156,25 @@ export async function main(argv) {
   }
   const ctx = env();
   try {
+    if (p.cmd === "request-source") {
+      const r = await api(ctx, "POST", "/trusted-sources/requests", p.opts);
+      console.log(
+        `Request sent (${r.id.slice(0, 8)}): the admins ${r.notified ? "were notified" : "will see it in the Trusted webhook sources panel"}. ` +
+          `Nothing to do until one of them decides — you will be told in this conversation. ` +
+          `On approval the key is stored in the vault as ${p.opts.secret}, bound to your profile: reload yourself (shadok-reload) to receive it as $${p.opts.secret}. ` +
+          `Then create the webhook with: webhook.mjs add --source "${p.opts.name}" …`,
+      );
+      return;
+    }
+    if (p.cmd === "requests") {
+      const list = await api(ctx, "GET", "/trusted-sources/requests");
+      console.log(
+        list.length
+          ? list.map((r) => `${r.id.slice(0, 8)}  ${r.name} → ${r.status}${r.decidedBy ? ` by ${r.decidedBy}` : ""} · secret ${r.secret}`).join("\n")
+          : "no trusted-source request from this agent",
+      );
+      return;
+    }
     if (p.cmd === "add") {
       const w = await api(ctx, "POST", "/webhooks", {
         name: p.opts.name,

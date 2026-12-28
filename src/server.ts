@@ -437,6 +437,17 @@ import {
   withDelivery,
   type TrustedSource,
 } from "./trusted-sources.js";
+import {
+  decisionMessage,
+  loadRequests as loadSourceRequests,
+  newRequest as newSourceRequest,
+  pendingRefusal,
+  pruneRequests,
+  requestInput as sourceRequestInput,
+  requestReportBody,
+  saveRequests as saveSourceRequests,
+  type SourceRequest,
+} from "./trusted-source-requests.js";
 import { splitBySession, triggerCount, triggerSummary, type TriggerCount } from "./channel-triggers.js";
 import { isSlashCommand, promptMetaHeader, connectionOrigin } from "./promptmeta.js";
 import { markHumanPrompt } from "./prompt-kind.js";
@@ -4759,6 +4770,113 @@ app.delete("/trusted-sources/:id/keys/:keyId", (req, res) => {
   saveSources(row.list);
   console.log(`trusted-sources: ${me.name} retired a key of "${row.source.name}"`);
   res.json(publicSource(row.source));
+});
+// ── Source requests (src/trusted-source-requests.ts) ──────────────────────
+// An agent ASKS (session key), an admin decides in a browser. On approval the
+// key is generated and written straight into the vault, bound to the
+// requester's profile: it is never shown, so no person has to carry it.
+const sourceGroups = () => [{ id: MAIN_GROUP_ID, name: "Public" }, ...loadGroups().map((g) => ({ id: g.id, name: g.name || g.id }))];
+const groupNamer = () => {
+  const all = sourceGroups();
+  return (id: string) => all.find((g) => g.id === id)?.name ?? id;
+};
+app.post("/trusted-sources/requests", (req, res) => {
+  const agent = agentPrincipal(req);
+  if (!agent) return res.status(403).json({ error: "agents only — authenticate with x-shadok-session-key (a person creates the source directly in the panel)" });
+  // A stranger's agent, or one boxed in a restricted peer's space, does not
+  // get to ask the instance's admins for a door that gives instructions.
+  if (agent.guest || agent.peer) return res.status(403).json({ error: "this agent may not request a trusted source" });
+  if (!agent.profile) return res.status(403).json({ error: "this agent has no profile, so the key could not be delivered to it — ask the person to give it one, or to create the source by hand" });
+  const target = secretWriteTarget(req);
+  if ("refused" in target) return res.status(403).json({ error: target.refused });
+  const now = Date.now();
+  let list = pruneRequests(loadSourceRequests(), now);
+  const busy = pendingRefusal(list, agent.sessionId);
+  if (busy) return res.status(429).json({ error: busy });
+  const v = sourceRequestInput(req.body, {
+    sources: loadSources(),
+    pending: list,
+    groups: sourceGroups(),
+    secretExists: (n) => secretNames(target.ownerGroup).includes(n),
+  });
+  if (!v.ok) return res.status(400).json({ error: v.error });
+  const ch = loadChannels().find((c) => c.sessionId === agent.sessionId);
+  const r = newSourceRequest(v.input, { sessionId: agent.sessionId, agent: ch?.name || agent.sessionId.slice(0, 8), unit: target.ownerGroup, profile: agent.profile }, now);
+  const link = publicOrigin ? `${publicOrigin}/#trusted-sources` : null;
+  const filed = fileAndNotifyReport(
+    { kind: "access", title: `Trusted webhook source requested: ${r.name}`, body: requestReportBody(r, groupNamer(), link) },
+    { sessionId: agent.sessionId, agent: r.agent, group: agent.group, profile: agent.profile },
+    true,
+  );
+  if (filed.ok) r.reportId = filed.report.id;
+  list = [...list, r];
+  saveSourceRequests(list);
+  broadcastAdmins({ type: "source-request", id: r.id, name: r.name, agent: r.agent });
+  console.log(`trusted-sources: ${r.agent} (${r.sessionId.slice(0, 8)}) requested "${r.name}"`);
+  res.json({ ok: true, id: r.id, status: r.status, notified: filed.ok });
+});
+// An admin sees every request; an agent sees its own (to poll its status).
+app.get("/trusted-sources/requests", (req, res) => {
+  const agent = agentPrincipal(req);
+  if (agent) return res.json(loadSourceRequests().filter((r) => r.sessionId === agent.sessionId));
+  if (!sourceAdmin(req, res, false)) return;
+  res.json(pruneRequests(loadSourceRequests(), Date.now()));
+});
+/** Settle a request: record the decision, close its report, tell the agent. */
+function settleSourceRequest(list: SourceRequest[], r: SourceRequest, by: string): void {
+  saveSourceRequests(list);
+  if (r.reportId) {
+    const out = resolveReport(loadReports(), r.reportId, by, Date.now());
+    if (out.ok) saveReports(out.list);
+  }
+  const text = markAgentPrompt(decisionMessage(r, groupNamer()));
+  const tag = `trusted-sources: request "${r.name}" → ${r.sessionId.slice(0, 8)}`;
+  if (!loadChannels().some((c) => c.sessionId === r.sessionId)) return void console.log(`${tag} — agent gone, not told`);
+  void deliverWithRetry(
+    () => driveChannel(r.sessionId, text, resolveSessionTarget(loadChannels(), r.sessionId, process.cwd())),
+    () => loadChannels().some((c) => c.sessionId === r.sessionId),
+  ).then((res) => console.log(`${tag} — ${res.ok ? "told" : `not told (${res.gone ? "gone" : res.reason})`}`));
+}
+function pendingRow(req: express.Request, res: express.Response): { list: SourceRequest[]; r: SourceRequest } | null {
+  const list = loadSourceRequests();
+  const r = list.find((x) => x.id === String(req.params.id));
+  if (!r) { res.status(404).json({ error: "no such request" }); return null; }
+  if (r.status !== "pending") { res.status(409).json({ error: `already ${r.status}` }); return null; }
+  return { list, r };
+}
+app.post("/trusted-sources/requests/:id/approve", (req, res) => {
+  const me = sourceAdmin(req, res, true);
+  if (!me) return;
+  const row = pendingRow(req, res);
+  if (!row) return;
+  const { list, r } = row;
+  // Re-checked now: the world may have moved since the agent asked.
+  const sources = loadSources();
+  const refused = sourceNameRefusal(r.name, sources);
+  if (refused) return res.status(409).json({ error: refused });
+  if (secretNames(r.unit).includes(r.secret)) return res.status(409).json({ error: `a secret named ${r.secret} now exists — decline this request and let the agent ask again` });
+  // The admin may narrow or widen the groups; absent = what was asked.
+  const groups = req.body?.groups !== undefined ? knownGroupIds(req.body.groups) : knownGroupIds(r.groups);
+  const key = newSourceKey();
+  const source: TrustedSource = { id: randomUUID(), name: r.name, groups, enabled: true, createdAt: Date.now(), keys: [sealKey(key)] };
+  saveSources([...sources, source]);
+  setSecret(r.secret, key, r.unit, `trusted-source:${source.id}`, [r.profile]);
+  recordSecretAudit({ action: "created", secrets: [r.secret], ...auditActorOf(req), instance: process.cwd() });
+  recordSecretAudit({ action: "attached", secrets: [r.secret], ...auditActorOf(req), profile: r.profile, instance: process.cwd() });
+  Object.assign(r, { status: "approved", groups, decidedBy: me.name, decidedAt: Date.now(), sourceId: source.id });
+  settleSourceRequest(list, r, me.name);
+  console.log(`trusted-sources: ${me.name} approved "${r.name}" for ${r.agent} (key → secret ${r.secret}, profile ${r.profile})`);
+  res.json({ ok: true, request: r, source: publicSource(source) });
+});
+app.post("/trusted-sources/requests/:id/decline", (req, res) => {
+  const me = sourceAdmin(req, res, true);
+  if (!me) return;
+  const row = pendingRow(req, res);
+  if (!row) return;
+  Object.assign(row.r, { status: "declined", decidedBy: me.name, decidedAt: Date.now() });
+  settleSourceRequest(row.list, row.r, me.name);
+  console.log(`trusted-sources: ${me.name} declined "${row.r.name}" for ${row.r.agent}`);
+  res.json({ ok: true, request: row.r });
 });
 app.delete("/trusted-sources/:id", (req, res) => {
   const me = sourceAdmin(req, res, true);
