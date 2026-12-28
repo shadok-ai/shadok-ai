@@ -1087,6 +1087,13 @@ attempt). The panel then shows who the instance is linked as and since when;
 — even when that logout cannot reach WhatsApp, in which case remove the device
 from the phone's *Linked devices* list too.
 
+When the link goes down with the panel closed, every admin's page shows a strip
+at the top: red when it was unlinked from the phone or stopped for good (nothing
+is retried), amber when the connection has been lost for more than two minutes
+and is still retrying (a shorter blip heals on its own and says nothing). It
+offers **Open WhatsApp** and **Dismiss**, which hides that outage for the browser
+session — the next one shows again.
+
 - **Use a number you can afford to lose.** This is not WhatsApp's official API:
   linking a device this way is outside WhatsApp's terms of use, and the number
   can be restricted or banned. The panel says so before you link.

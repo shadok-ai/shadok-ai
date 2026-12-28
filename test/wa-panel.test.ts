@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { waPanelModel, agoText } from "../public/wa-panel.js";
+import { waPanelModel, agoText, waBanner, WA_BANNER_GRACE_MS } from "../public/wa-panel.js";
 
 const NOW = 10_000_000;
 const ACCOUNT = { name: "Ada's shop", phone: "33600000000" };
@@ -217,4 +217,41 @@ test("waGuestsModel: shut is silence, and the panel says so", () => {
 test("the panel no longer says messages are not handled", () => {
   const html = fs.readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
   assert.doesNotMatch(html, /messages are not handled yet/);
+});
+
+test("banner: nothing while the link is fine or was never made", () => {
+  for (const v of [
+    null,
+    { phase: "unavailable", reason: "no" },
+    { phase: "unlinked" },
+    { phase: "installing", startedAt: NOW },
+    { phase: "linking", startedAt: NOW },
+    { phase: "connected", account: ACCOUNT, linkedAt: NOW, connectedAt: NOW },
+    // The library missing at the very first Link: a setup step, not an outage.
+    { phase: "halted", cause: "library", at: NOW, reason: "absent", stored: false },
+  ])
+    assert.equal(waBanner(v, NOW), null, JSON.stringify(v));
+});
+
+test("banner: a short reconnect is the link healing itself — no banner until the grace has passed", () => {
+  const v = { phase: "reconnecting", account: ACCOUNT, linkedAt: 0, lostAt: NOW, attempt: 1 };
+  assert.equal(waBanner(v, NOW + WA_BANNER_GRACE_MS - 1), null);
+  const b = waBanner(v, NOW + WA_BANNER_GRACE_MS);
+  assert.equal(b?.tone, "wait");
+  assert.match(b!.text, /lost its connection 2 min ago/);
+  assert.match(b!.text, /\+33600000000/);
+  assert.equal(b!.key, `reconnecting:${NOW}`);
+});
+
+test("banner: unlinked remotely and halted are said at once, keyed by their own instant", () => {
+  const out = waBanner({ phase: "logged-out", account: ACCOUNT, at: NOW, detail: "x" }, NOW);
+  assert.equal(out?.tone, "err");
+  assert.match(out!.text, /unlinked .*nothing is received/);
+  const halt = waBanner({ phase: "halted", cause: "error", account: ACCOUNT, at: NOW + 5, reason: "boom" }, NOW + 5);
+  assert.equal(halt?.tone, "err");
+  assert.match(halt!.text, /will not retry on its own/);
+  // A later outage is a new key, so a dismissal of the first does not hide it.
+  assert.notEqual(halt!.key, waBanner({ phase: "halted", cause: "error", account: ACCOUNT, at: NOW + 9, reason: "boom" }, NOW + 9)!.key);
+  // A stored session with no account known still counts as linked.
+  assert.ok(waBanner({ phase: "halted", cause: "crash", at: NOW, reason: "r", stored: true }, NOW));
 });
