@@ -61,6 +61,14 @@ export interface Group {
    * from the stored row and never reads it from a client's list.
    */
   cockpitPrompt?: false;
+  /**
+   * `true` = a guest door of this EXTERNAL group passes on only the final
+   * message of each turn (`src/final-only.ts`), never the notes written before
+   * a command. Absent = every text block, the default. Written by
+   * `finalOnlyWriteFlow` only, carried over by `mergeGroupsPut` like
+   * `cockpitPrompt`.
+   */
+  finalOnly?: true;
 }
 
 /**
@@ -99,6 +107,34 @@ export function cockpitPromptWriteFlow(input: {
   if (input.off) next.cockpitPrompt = false;
   else delete next.cockpitPrompt;
   return { ok: true, groups: input.groups.map((x) => (x.id === g.id ? next : x)), off: input.off };
+}
+
+/**
+ * Does a guest door of this group send only each turn's final message
+ * (`src/final-only.ts`)? Only an EXTERNAL group carries the choice: it is about
+ * what a stranger reads, and only an external group's agents talk to one.
+ */
+export function finalOnlyOn(groups: readonly Group[], groupId: string | null | undefined): boolean {
+  if (!groupId) return false;
+  const g = groups.find((x) => x.id === groupId);
+  return g?.nature === "external" && g.finalOnly === true;
+}
+
+/** The write behind `PUT /groups/final-only` — `cockpitPromptWriteFlow`'s twin. */
+export function finalOnlyWriteFlow(input: {
+  groups: readonly Group[];
+  group: unknown;
+  on: unknown;
+  viewer: Viewer | null;
+}): { ok: true; groups: Group[]; on: boolean } | { ok: false; status: number; error: string } {
+  if (typeof input.on !== "boolean") return { ok: false, status: 400, error: "on must be true or false" };
+  const g = typeof input.group === "string" ? input.groups.find((x) => x.id === input.group) : undefined;
+  if (!g || !canSeeGroup(g, input.viewer)) return { ok: false, status: 404, error: "unknown group" };
+  if (g.nature !== "external") return { ok: false, status: 400, error: "only an external group talks to strangers" };
+  const next: Group = { ...g };
+  if (input.on) next.finalOnly = true;
+  else delete next.finalOnly;
+  return { ok: true, groups: input.groups.map((x) => (x.id === g.id ? next : x)), on: input.on };
 }
 
 /** The shared public group every instance starts with. */

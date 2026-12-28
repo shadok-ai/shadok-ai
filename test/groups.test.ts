@@ -651,3 +651,35 @@ test("the nature is chosen at creation and never converted", () => {
     assert.match(server, /app\.put\("\/groups\/cockpit-prompt"[\s\S]{0,120}accountAdmin\(req, res, true/);
   });
 }
+
+// ── An external group can send only each turn's final message ──
+{
+  const { finalOnlyOn, finalOnlyWriteFlow, mergeGroupsPut } = await import("../src/groups.js");
+  const ext = { id: "ext1", name: "Site visitors", nature: "external" as const, members: ["ada"], osUser: null, createdAt: 1 };
+  const team = { id: "team1", name: "Team", nature: "restricted" as const, members: ["ada"], osUser: null, createdAt: 1 };
+  const ada = { name: "ada", role: "admin" as const };
+
+  test("final message only: off by default, and only an external group carries it", () => {
+    assert.equal(finalOnlyOn([ext], "ext1"), false);
+    assert.equal(finalOnlyOn([{ ...ext, finalOnly: true }], "ext1"), true);
+    assert.equal(finalOnlyOn([{ ...team, finalOnly: true }], "team1"), false);
+    assert.equal(finalOnlyOn([{ ...ext, finalOnly: true }], null), false);
+  });
+
+  test("final message only: the write flow turns it on and off, refuses the rest", () => {
+    const on = finalOnlyWriteFlow({ groups: [ext, team], group: "ext1", on: true, viewer: ada });
+    assert.ok(on.ok && finalOnlyOn(on.groups, "ext1"));
+    const off = on.ok ? finalOnlyWriteFlow({ groups: on.groups, group: "ext1", on: false, viewer: ada }) : on;
+    assert.ok(off.ok && !("finalOnly" in off.groups[0]));
+    assert.equal((finalOnlyWriteFlow({ groups: [team], group: "team1", on: true, viewer: ada }) as { status: number }).status, 400);
+    assert.equal((finalOnlyWriteFlow({ groups: [ext], group: "ext1", on: true, viewer: { name: "grace", role: "admin" } }) as { status: number }).status, 404);
+    assert.equal((finalOnlyWriteFlow({ groups: [ext], group: "ext1", on: "yes", viewer: ada }) as { status: number }).status, 400);
+  });
+
+  test("final message only: a groups PUT keeps it and cannot plant it", () => {
+    const kept = mergeGroupsPut([{ ...ext, finalOnly: true }], [{ id: "ext1", name: "Renamed" }], "ada");
+    assert.ok(kept.ok && finalOnlyOn(kept.groups, "ext1"));
+    const forged = mergeGroupsPut([ext], [{ id: "ext1", name: "Site visitors", finalOnly: true }], "ada");
+    assert.ok(forged.ok && !finalOnlyOn(forged.groups, "ext1"));
+  });
+}

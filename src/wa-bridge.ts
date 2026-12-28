@@ -13,6 +13,7 @@ import type { Inbox, InboxEntry } from "./wa-inbox.js";
 import { refusalDue, WA_ALLOW_NONE, WA_REFUSAL_EVERY_MS, waAllowVerdict, type WaAllow } from "./wa-allow.js";
 import type { WhatsAppHandle } from "./whatsapp.js";
 import type { RefusedLog } from "./wa-refused.js";
+import { finalOnlyTurn, type FinalOnlyTurn } from "./final-only.js";
 
 /**
  * The WhatsApp bridge: anyone who writes to the linked number talks to an agent
@@ -96,6 +97,12 @@ export interface WaBridgeDeps {
   lookAtVideo?: (p: string, o: { maxFrames?: number; notify?: (l: string) => void }) => Promise<VideoLook>;
   /** Inbound ceiling, bytes. */
   mediaLimit?: number;
+  /** Does this agent's group send only each turn's final message
+   *  (`src/final-only.ts`)? Read at each turn's start. Absent = never. */
+  finalOnly?: (sessionId: string | null) => boolean;
+  /** How long a finished turn waits for a last text block still on its way
+   *  from the tail before its final message is sent. */
+  finalGraceMs?: number;
 }
 
 /** What a person may send in one file: checked on the declared size before
@@ -164,6 +171,12 @@ interface Bridge {
   answering?: boolean;
   /** Ended for good (stopped, refused): its close is not a reason to replay. */
   closing: boolean;
+  /** This turn's text, held while the group sends only the final message. */
+  final: FinalOnlyTurn;
+  /** Is the current turn held (`d.finalOnly`, read at its start)? */
+  finalOn: boolean;
+  /** The flush scheduled by `turn-done` (`finalGraceMs`). */
+  finalTimer?: ReturnType<typeof setTimeout>;
 }
 
 const MAX_NAME = 64;
@@ -175,6 +188,32 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
   const spacing = d.spacingMs ?? 400;
   const sendWait = d.sendWaitMs ?? 5 * 60_000;
   const preemptMs = d.preemptMs ?? 20_000;
+  const finalGraceMs = d.finalGraceMs ?? 1_000;
+  const finalOnlyFor = (b: Bridge) => {
+    try {
+      return d.finalOnly?.(b.sessionId) === true;
+    } catch {
+      return false;
+    }
+  };
+  /** Send what the held turn ends with, now. */
+  const flushFinal = (b: Bridge) => {
+    clearTimeout(b.finalTimer);
+    b.finalTimer = undefined;
+    const { send, withheld } = b.final.finish();
+    for (const t of send) void sendTo(b, mdToWhatsApp(t));
+    if (withheld) log(`whatsapp: ${short(b)} — ${withheld} working note(s) of this turn kept from the person (final message only)`);
+  };
+  /** The turn was cut off or failed: nothing it held is sent. */
+  const dropFinal = (b: Bridge) => {
+    // A grace still running belongs to a turn that FINISHED: its answer goes.
+    if (b.finalTimer) {
+      flushFinal(b);
+      return;
+    }
+    const n = b.final.drop();
+    if (n) log(`whatsapp: ${short(b)} — an interrupted turn's ${n} held block(s) were not sent (final message only)`);
+  };
   const bridges = new Set<Bridge>();
   let stopped = false;
   /** Agents whose resume the server refused (the instance left their group, a
@@ -539,6 +578,8 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
       held: [],
       isResume: !!o.resume,
       closing: false,
+      final: finalOnlyTurn(),
+      finalOn: false,
     };
     // Typing is a frame to the person too: same guard as a text.
     const typingTo = (on: boolean) => {
@@ -597,6 +638,7 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
           // person's chat while nothing ran. When a turn IS running, the
           // server sends `working` again after `ready` (attach, recovery).
           b.typing.stop();
+          b.finalOn = finalOnlyFor(b);
           // The binding, written ONCE per spawn and re-asserted on a resume.
           // Never `mirror`: a guest's conversation is published nowhere else.
           const existing = d.channels.load().find((c) => c.sessionId === b.sessionId);
@@ -612,13 +654,23 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
           break;
         }
         case "working":
+          // A new turn: the last one's final message goes first, if its grace
+          // was still running — then this turn is held or not, read now.
+          if (b.finalTimer) flushFinal(b);
+          b.finalOn = finalOnlyFor(b);
           b.typing.start();
           // The turn runs again: any question was answered (here, or by the
           // operator from the cockpit) and must not consume the next message.
           if (!b.answering) resolved(b);
           break;
         case "stream-text":
-          if (typeof m.text === "string" && m.text.trim()) void sendTo(b, mdToWhatsApp(m.text));
+          if (typeof m.text !== "string" || !m.text.trim()) break;
+          // Held, the text waits for the turn's end (`src/final-only.ts`).
+          if (b.finalOn) b.final.text(m.text);
+          else void sendTo(b, mdToWhatsApp(m.text));
+          break;
+        case "stream-silent":
+          if (b.finalOn) b.final.silent();
           break;
         case "prompt-echo": {
           // The server already excludes the sender: this is someone ELSE — the
@@ -643,6 +695,9 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
         }
         case "dialog": {
           b.typing.stop();
+          // The text held since the last command is the question's context:
+          // it goes before the question, never after the answer.
+          if (b.finalOn) for (const t of b.final.tool("AskUserQuestion")) void sendTo(b, mdToWhatsApp(t));
           const opts = (Array.isArray(m.options) ? m.options : [])
             .filter((x: { n?: unknown; label?: unknown }) => typeof x?.n === "number" && typeof x?.label === "string")
             .map((x: { n: number; label: string; checked?: boolean }) => ({ n: x.n, label: x.label, ...(x.checked ? { checked: true } : {}) }));
@@ -673,6 +728,17 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
           b.awaitingFreetext = undefined;
           // Whatever was submitted before this turn ended has been taken in.
           for (const e of b.awaiting.splice(0)) taken(b, e);
+          if (b.finalOn) {
+            // Cut off (by the person's next message, or from the cockpit): no
+            // working note stands in for the answer. Otherwise the final
+            // message goes after a short grace — a last block may still be on
+            // its way from the tail.
+            if (m.interrupted === true || b.preempting) dropFinal(b);
+            else {
+              clearTimeout(b.finalTimer);
+              b.finalTimer = setTimeout(() => flushFinal(b), finalGraceMs);
+            }
+          }
           if (b.preempting) {
             const e = b.preempting;
             b.preempting = undefined;
@@ -693,6 +759,7 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
           // The prompt was NOT sent: say so, and free the inbox — the person
           // is asked to send it again, so keeping it would send it twice.
           b.typing.stop();
+          dropFinal(b);
           const e = b.awaiting.pop();
           if (e) ack(e);
           notice(b, "pace-blocked");
@@ -768,12 +835,15 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
             break;
           }
           b.typing.stop();
+          dropFinal(b);
           const e = b.awaiting.pop();
           if (e) ack(e);
           notice(b, m.code === "unresponsive" ? "unresponsive" : "error");
           break;
         }
         case "stream-tool":
+          // Held: a command ends the segment; a question sends its context.
+          if (b.finalOn && typeof m.name === "string") for (const t of b.final.tool(m.name)) void sendTo(b, mdToWhatsApp(t));
           // A file the agent hands over (the harness's SendUserFile, or
           // shadok's own ShadokFile) is a delivery, not tool noise. Every other
           // tool call is the operator's business and never reaches a guest.
@@ -782,6 +852,7 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
           break;
         case "exited":
           b.typing.stop();
+          dropFinal(b);
           b.dialog = undefined;
           break;
         case "stopped": {
@@ -789,6 +860,7 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
           // bridge points at nothing. Closing it means the person's next
           // message finds no binding and starts a NEW agent — an explicit
           // ending, never an inferred one (a dropped link ends nothing).
+          dropFinal(b);
           b.typing.stop();
           b.closing = true;
           ackAll(b);
@@ -811,6 +883,8 @@ export function startWaBridge(d: WaBridgeDeps): WaBridge {
     ws.on("close", () => {
       b.typing.stop();
       clearTimeout(b.preemptTimer);
+      // A turn that FINISHED before the socket went still owes its answer.
+      if (b.finalTimer) flushFinal(b);
       // A medium waiting for `ready` on a socket that died is released (it
       // stays pending in the inbox and the replay hands it to a fresh bridge).
       b.closing = true;

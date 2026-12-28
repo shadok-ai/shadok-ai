@@ -96,7 +96,7 @@ class FakeServer {
   }
 }
 
-async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; server?: FakeServer; fake?: ReturnType<typeof makeFakeTransport>; alive?: (id: string) => boolean; multiTenant?: boolean } = {}) {
+async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; server?: FakeServer; fake?: ReturnType<typeof makeFakeTransport>; alive?: (id: string) => boolean; multiTenant?: boolean; finalOnly?: boolean } = {}) {
   const root = o.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), "wa-bridge-"));
   const fake = o.fake ?? makeFakeTransport();
   const server = o.server ?? new FakeServer();
@@ -104,6 +104,7 @@ async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; ser
   let setup = o.setup ?? OPEN;
   let allow = o.allow;
   let refused: RefusedSender[] = [];
+  let finalOnly = o.finalOnly === true;
   const handle = startWhatsApp({ sessionDir: path.join(root, "session"), refusal: null, loadFactory: async () => fake.factory, log: () => {} });
   const inbox = openInbox(path.join(root, "state", "inbox.json"), { log: () => {} });
   const mediaDir = path.join(root, "group-media");
@@ -124,6 +125,8 @@ async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; ser
     preemptMs: 200,
     stagingDir: path.join(root, "state", "media"),
     multiTenant: o.multiTenant,
+    finalOnly: () => finalOnly,
+    finalGraceMs: 20,
     mediaDirFor: (sid) => {
       if (!sid) throw new Error("no agent yet");
       return mediaDir;
@@ -151,6 +154,7 @@ async function world(o: { setup?: GuestSetup; allow?: WaAllow; dir?: string; ser
     agentFiles,
     setSetup: (s: GuestSetup) => void (setup = s),
     setAllow: (a: WaAllow) => void (allow = a),
+    setFinalOnly: (on: boolean) => void (finalOnly = on),
     refused: () => refused,
     async link() {
       handle.link();
@@ -1146,5 +1150,116 @@ test("allowlist: who was turned away is recorded — number, name, count; never 
     ],
   );
   assert.ok(!JSON.stringify(r).includes("secret words"));
+  await w.stop();
+});
+
+// ── final message only (src/final-only.ts) ─────────────────────────────────
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const NOTE = "Service available and linked: read the skill.";
+
+test("final message only: a note before a command never reaches the person; the answer does, once the turn ends", async () => {
+  const w = await world({ finalOnly: true });
+  await w.link();
+  say(w, "hi");
+  await tick();
+  const ws = w.server.last();
+  ws.emit({ type: "working" });
+  ws.emit({ type: "stream-text", text: NOTE });
+  ws.emit({ type: "stream-tool", name: "Bash" });
+  ws.emit({ type: "stream-text", text: "Hello! Here are the slots." });
+  await tick();
+  assert.deepEqual(w.fake.sent, [], "nothing goes while the turn runs");
+  ws.emit({ type: "turn-done" });
+  await wait(60);
+  assert.deepEqual(w.fake.sent.map((x) => x.text), ["Hello! Here are the slots."]);
+  assert.ok(w.lines.some((l) => /1 working note\(s\) of this turn kept/.test(l)));
+  await w.stop();
+});
+
+test("final message only: a block landing just after turn-done still counts as the answer", async () => {
+  const w = await world({ finalOnly: true });
+  await w.link();
+  say(w, "hi");
+  await tick();
+  const ws = w.server.last();
+  ws.emit({ type: "working" });
+  ws.emit({ type: "stream-text", text: NOTE });
+  ws.emit({ type: "stream-tool", name: "Bash" });
+  ws.emit({ type: "turn-done" });
+  ws.emit({ type: "stream-text", text: "The real answer." });
+  await wait(60);
+  assert.deepEqual(w.fake.sent.map((x) => x.text), ["The real answer."]);
+  await w.stop();
+});
+
+test("final message only: NOTHING TO SHOW as the final word sends nothing at all", async () => {
+  const w = await world({ finalOnly: true });
+  await w.link();
+  say(w, "hi");
+  await tick();
+  const ws = w.server.last();
+  ws.emit({ type: "working" });
+  ws.emit({ type: "stream-text", text: NOTE });
+  ws.emit({ type: "stream-tool", name: "Bash" });
+  ws.emit({ type: "stream-silent" });
+  ws.emit({ type: "turn-done" });
+  await wait(60);
+  assert.deepEqual(w.fake.sent, []);
+  await w.stop();
+});
+
+test("final message only: a question's context goes before it; an interrupted turn sends nothing held", async () => {
+  const w = await world({ finalOnly: true });
+  await w.link();
+  say(w, "hi");
+  await tick();
+  const ws = w.server.last();
+  ws.emit({ type: "working" });
+  ws.emit({ type: "stream-text", text: NOTE });
+  ws.emit({ type: "stream-tool", name: "Bash" });
+  ws.emit({ type: "stream-text", text: "I found two slots." });
+  ws.emit({ type: "stream-tool", name: "AskUserQuestion" });
+  ws.emit({ type: "dialog", question: "Which one?", options: [{ n: 1, label: "Monday" }, { n: 2, label: "Tuesday" }] });
+  await tick();
+  assert.equal(w.fake.sent.length, 2);
+  assert.equal(w.fake.sent[0].text, "I found two slots.");
+  assert.match(w.fake.sent[1].text, /Which one\?/);
+  ws.emit({ type: "working" });
+  ws.emit({ type: "stream-text", text: "Booking Monday…" });
+  ws.emit({ type: "turn-done", interrupted: true });
+  await wait(60);
+  assert.equal(w.fake.sent.length, 2, "the cut-off turn's note is not sent");
+  await w.stop();
+});
+
+test("final message only OFF: every block streams as before", async () => {
+  const w = await world();
+  await w.link();
+  say(w, "hi");
+  await tick();
+  const ws = w.server.last();
+  ws.emit({ type: "working" });
+  ws.emit({ type: "stream-text", text: NOTE });
+  ws.emit({ type: "stream-tool", name: "Bash" });
+  ws.emit({ type: "stream-text", text: "Answer." });
+  await tick();
+  assert.deepEqual(w.fake.sent.map((x) => x.text), [NOTE, "Answer."]);
+  await w.stop();
+});
+
+test("final message only: the process exiting during the grace still delivers the finished turn's answer", async () => {
+  const w = await world({ finalOnly: true });
+  await w.link();
+  say(w, "hi");
+  await tick();
+  const ws = w.server.last();
+  ws.emit({ type: "working" });
+  ws.emit({ type: "stream-text", text: NOTE });
+  ws.emit({ type: "stream-tool", name: "Bash" });
+  ws.emit({ type: "stream-text", text: "Done, see you." });
+  ws.emit({ type: "turn-done" });
+  ws.emit({ type: "exited" });
+  await wait(60);
+  assert.deepEqual(w.fake.sent.map((x) => x.text), ["Done, see you."]);
   await w.stop();
 });
