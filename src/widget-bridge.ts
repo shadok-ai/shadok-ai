@@ -1,5 +1,5 @@
 import { GUEST_FULL_CODE } from "./guest-admit.js";
-import { guestNotice } from "./tg-guests.js";
+import { guestNotice, isGuestOpeningPrompt } from "./tg-guests.js";
 import { isFreetextOption } from "./telegram.js";
 import { neutralizeCommand } from "./wa-format.js";
 import {
@@ -67,7 +67,22 @@ export interface WidgetBridgeDeps {
   /** `at`: when the turn was written (ms epoch). A replayed conversation has
    *  no other source for its times; a LIVE message carries none on purpose —
    *  the visitor's own clock stamps it. Absent on a transcript that recorded none. */
-  history: (sessionId: string) => { role: "visitor" | "agent"; text: string; at?: number }[];
+  history: (sessionId: string, door: "widget" | "link") => { role: "visitor" | "agent"; text: string; at?: number }[];
+  /**
+   * The web link of a Telegram guest (src/web-link.ts): the hosted page opens
+   * the SAME conversation as their DM. Absent → the socket knows widgets only.
+   * A linked page never creates a conversation, charges no ceiling, and its
+   * key is re-checked at every message, so a newer `/web` or a closed switch
+   * cuts it off at once.
+   */
+  link?: {
+    /** A single-use code from the DM → the durable key, or null. Spends it. */
+    redeem(code: unknown): string | null;
+    /** The row this key opens right now, or null. */
+    honoured(key: unknown): Row | null;
+    /** The page's title (the cockpit's name). */
+    title(): string | undefined;
+  };
   now?: () => number;
   log?: (line: string) => void;
   /** How long a question waits for the tool call that names it (see `onDialog`). */
@@ -97,6 +112,9 @@ interface Visitor {
   ws: SocketLike;
   address: string;
   widgetId: string | null;
+  /** A Telegram guest's web link key, when this socket came through one. A
+   *  socket is a widget's or a link's, never both. */
+  linkKey: string | null;
   visitor: string | null;
   sessionId: string | null;
   /** The context the agent was last given. */
@@ -183,7 +201,10 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
     if (text) out(v, { type: "notice", kind, text });
   };
   const openWidget = (id: string | null) => d.widgets().find((w) => w.id === id && widgetOpen(w)) ?? null;
-  const short = (v: Visitor) => `${v.widgetId ?? "?"}/${(v.visitor ?? "new").slice(0, 8)}`;
+  const short = (v: Visitor) =>
+    v.linkKey ? `link/${(v.sessionId ?? "?").slice(0, 8)}` : `${v.widgetId ?? "?"}/${(v.visitor ?? "new").slice(0, 8)}`;
+  /** The row a link socket may still drive, or null once it may not. */
+  const linkRow = (v: Visitor) => (v.linkKey && d.link ? d.link.honoured(v.linkKey) : null);
 
   const dropUp = (v: Visitor) => {
     clearTimeout(v.dialogTimer);
@@ -245,6 +266,14 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
         v.lastTool = null;
         v.dialog = dlg;
         out(v, { type: "dialog", question: dlg.question, options: dlg.options, multi: dlg.multi });
+        return;
+      }
+      if (v.linkKey) {
+        // A Telegram guest answers their agent's prompts in their DM, and a
+        // decline from here would take that from them: the question is left
+        // where it is, and the page says where.
+        log(`widget: ${short(v)} — a question that is not the agent's own was left to Telegram (${dlg.question.slice(0, 80)})`);
+        out(v, { type: "notice", kind: "elsewhere", text: "A question is waiting for you in Telegram." });
         return;
       }
       const no = [...options].reverse().find((o) => refuses(o.label));
@@ -311,7 +340,10 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
           // Someone else spoke in this conversation. The visitor's own message
           // from another tab is shown; an operator's prompt from the cockpit is
           // addressed to the AGENT and never reaches the visitor.
-          if (m.origin === "widget" && typeof m.text === "string") out(v, { type: "echo", text: m.text });
+          // On a linked page the person's own Telegram messages are theirs too.
+          // (Not the opening instruction a /start sends: the cockpit wrote it.)
+          if ((m.origin === "widget" || (v.linkKey && m.origin === "telegram" && !isGuestOpeningPrompt(m.text))) && typeof m.text === "string")
+            out(v, { type: "echo", text: m.text });
           break;
         case "dialog":
           onDialog(v, m);
@@ -394,8 +426,32 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
     up.on("error", gone);
   };
 
+  /** A hosted page opened from a Telegram guest's `/web`. */
+  const onLinkHello = (v: Visitor, m: any) => {
+    const link = d.link!;
+    let key: string | null = typeof m.link === "string" ? m.link : null;
+    if (typeof m.code === "string") {
+      // The code is spent HERE, by the page's own script — never by the GET
+      // that served it, which a link previewer or a mail scanner would make.
+      key = link.redeem(m.code);
+      if (key) out(v, { type: "key", key });
+    }
+    const row = key ? link.honoured(key) : null;
+    if (!key || !row) {
+      out(v, { type: "expired" });
+      return v.ws.close();
+    }
+    v.linkKey = key;
+    v.sessionId = row.sessionId;
+    const title = link.title();
+    out(v, { type: "ready", ...(title ? { title } : {}) });
+    out(v, { type: "history", turns: d.history(row.sessionId, "link") });
+    if (d.isLive(row.sessionId)) attach(v, { type: "start", resume: row.sessionId, origin: "widget" }, false);
+  };
+
   const onHello = (v: Visitor, m: any) => {
-    if (v.widgetId) return; // one hello per socket
+    if (v.widgetId || v.linkKey) return; // one hello per socket
+    if (d.link && (m.link !== undefined || m.code !== undefined)) return onLinkHello(v, m);
     const w = typeof m.widget === "string" ? openWidget(m.widget) : null;
     if (!w) {
       out(v, { type: "closed" });
@@ -437,13 +493,36 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
     v.visitor = row.web.visitor;
     v.sessionId = row.sessionId;
     v.context = row.web.context;
-    out(v, { type: "history", turns: d.history(row.sessionId) });
+    out(v, { type: "history", turns: d.history(row.sessionId, "widget") });
     // A running agent is followed live; a sleeping one is left asleep until
     // the visitor actually writes.
     if (d.isLive(row.sessionId)) attach(v, { type: "start", resume: row.sessionId, origin: "widget" }, false);
   };
 
+  /** A message from a linked page: the same checks, and never a new
+   *  conversation — the one the key names, or nothing. */
+  const onLinkMessage = (v: Visitor, m: any) => {
+    const row = linkRow(v);
+    if (!row || row.sessionId !== v.sessionId) {
+      // A newer /web, the switch turned off, or the conversation erased.
+      out(v, { type: "expired" });
+      return v.ws.close();
+    }
+    const refusal = webMessageRefusal(m.text, v.times, now());
+    if (refusal === "empty") return;
+    if (refusal) return notice(v, refusal);
+    if (v.busy || v.dialog) return notice(v, "busy");
+    v.times = [...v.times.filter((t) => t > now() - 60_000), now()];
+    v.busy = true;
+    out(v, { type: "working" });
+    if (!v.up) attach(v, { type: "start", resume: row.sessionId, origin: "widget" }, false);
+    // Signed with the name the conversation already carries (the person's
+    // Telegram name), so the agent and the DM both see who wrote.
+    toUp(v, { type: "prompt", text: neutralizeCommand(String(m.text)), ...(row.name ? { from: row.name } : {}) });
+  };
+
   const onMessage = (v: Visitor, m: any) => {
+    if (v.linkKey) return onLinkMessage(v, m);
     if (!v.widgetId) return;
     if (!openWidget(v.widgetId)) {
       out(v, { type: "closed" });
@@ -531,6 +610,7 @@ export function startWidgetBridge(d: WidgetBridgeDeps): WidgetBridge {
         ws,
         address,
         widgetId: null,
+        linkKey: null,
         visitor: null,
         sessionId: null,
         context: undefined,

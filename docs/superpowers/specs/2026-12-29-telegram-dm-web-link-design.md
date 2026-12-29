@@ -1,8 +1,15 @@
 # Telegram DM → web: reach the same agent from a hosted chat page
 
 Design, drafted 2026-12-29 from a cockpit conversation with the operator and
-checked against the code at `f9fcd50`. Status: **draft, not approved, nothing
-built.** Points the operator settled are marked **[OPERATOR]**; a call made
+checked against the code at `f9fcd50`. Status: **approved by the operator
+2026-12-29 and built.** Verified with unit tests (the codes, the key, the
+switch, the bridge's link branch with fake sockets) and in a real browser
+against an instance on a free port: the page in its sandbox, a key honoured, a
+stale key and an unknown code refused, the code → key swap in the address, a
+message reaching the bridge and a resume of the right session. NOT observed: the
+`/web` round trip through a real Telegram bot, nor an agent actually answering
+on the page (the bench was not signed in to Claude). Four points moved during
+the build and are marked **[BUILT]** below. Points the operator settled are marked **[OPERATOR]**; a call made
 here that the operator did not make is **[CALL]**; points left for later are
 **[LATER]**.
 
@@ -69,10 +76,14 @@ conversation's `sessionId`. A restart drops pending codes; the guest sends
 
 ### 2. Opening it
 
-`GET /c/<code>` consumes the code (a second use, or an expired code, gets a
-plain "this link has expired — send /web in Telegram for a new one" page; the
-response is identical for unknown and used codes). On success it redirects to
-`/c#k=<key>`, where `<key>` is the durable web credential described below.
+**[BUILT]** `GET /c/<code>` spends nothing: a mail scanner or a messenger's
+link expander fetching the URL would otherwise burn the code before the person
+opens it. The route serves the page; the page's own script sends the code over
+the socket (`hello {code}`), the bridge spends it and answers with the durable
+key (below), and the page writes it into its fragment (`#k=<key>`) without
+reloading. An unknown, used or expired code reads the same: "this link has
+expired — send /web in Telegram for a new one". `GET /c` serves the same page
+for a bookmark.
 
 The page reads its key from the **fragment**, which the browser never sends to
 the server or to a log, and drops it from the address bar only if the guest
@@ -118,6 +129,12 @@ the guest sees and may send is exactly the widget's rule set
 never a tool call, never a command, never what a member types from the
 cockpit, and the External group's "final message only" setting applies.
 
+**[BUILT] A permission prompt is left to Telegram.** The widget declines any
+question that is not the agent's own `AskUserQuestion`, because a stranger on
+a website must never approve one. A Telegram guest answers those in their DM
+today, so a decline from the page would take that away: the page shows "a
+question is waiting for you in Telegram" and leaves it there.
+
 **No admission, no ceiling charge.** The page never creates a conversation; it
 only attaches to one that exists. A sleeping agent is woken by a message sent
 from the page, exactly as a Telegram message wakes it **[CALL]** (the widget
@@ -125,14 +142,16 @@ refuses to wake on `hello` alone, and so does this page).
 
 ### 5. One conversation, two doors
 
-- **Web → Telegram.** A message sent from the page reaches the agent with the
-  context header `⟦web · … · <Telegram name>⟧` **[CALL]** — the agent is told
-  it is the same person on another door — and is echoed into the DM under the
-  person's own label. The board-topic bridge already mirrors a web
-  `prompt-echo` (#580); whether a guest DM bridge does the same is to be
-  checked by the builder, and added if not.
+- **Web → Telegram.** **[BUILT]** A message sent from the page reaches the
+  agent with the widget's header, `⟦widget · … · <Telegram name>⟧` — the origin
+  is derived from the socket, which is the widget bridge's — and is echoed into the DM under the
+  person's own label: the DM's bridge posts every `prompt-echo` it receives,
+  guest or not, so nothing had to be added (read in the code, not observed
+  through a real bot).
 - **Telegram → web.** A message written in the DM shows on the page live and
-  in its history (it is already in the transcript).
+  in its history (it is already in the transcript). **[BUILT]** Except the
+  opening instruction a `/start` sends to the agent: it is recorded as a
+  Telegram message, so the page drops it explicitly (`isGuestOpeningPrompt`).
 - **The agent's answers** go to both, as they already go to every client of a
   `Live`.
 - **The cockpit** shows the one channel it already shows; a web message is

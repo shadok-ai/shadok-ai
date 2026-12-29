@@ -70,6 +70,7 @@ import {
 import { UNRESPONSIVE_CODE } from "./submit-recovery.js";
 import { readAndClearUpdateResult } from "./update-flag.js";
 import { UPDATE_EXIT_CODE } from "./supervisor.js";
+import { type WebLinkAnswer, webLinkReply } from "./web-link.js";
 import { pairingRefusal, redeemPairingCode } from "./tg-pairing.js";
 import {
   callbackChatAllowed,
@@ -405,6 +406,9 @@ const ORIGIN_MARKS: Record<string, { icon: string; word: string }> = {
   cron: { icon: "⏰", word: "cron" },
   cli: { icon: "⌨️", word: "cli" },
   telegram: { icon: "👤", word: "telegram" },
+  // A website's chat box, or a Telegram guest's own linked page
+  // (src/web-link.ts) — where "widget" would be jargon in a stranger's DM.
+  widget: { icon: "👤", word: "web page" },
 };
 
 /**
@@ -1360,6 +1364,11 @@ export function startTelegram(
      *  the bridge never writes those stores on its own. Returns the counts so
      *  the person who typed `/end` is told what else went. */
     onChannelClosed?: (sessionId: string) => { schedules: number; webhooks: number };
+    /** A guest sent `/web` (src/web-link.ts): the server rotates their
+     *  conversation's link and returns the single-use URL. Absent, or answering
+     *  null, means the door hands out no link — `/web` is then refused like any
+     *  other command. Asked at each `/web`, so the switch applies at once. */
+    webLink?: (chatId: number) => WebLinkAnswer | null;
   } = {},
 ): TelegramHandle {
   tgMultiTenant = multiTenant;
@@ -2402,6 +2411,17 @@ export function startTelegram(
     // `commandRequiresOperator`, which only gates the privileged commands and
     // would leave the rest of the cockpit's machinery open (`guestCommandRefusal`).
     if (guest && cmd) {
+      // `/web`: the one command a guest may send besides `/start`, when the
+      // door hands out web links. Answered here, never forwarded to the agent,
+      // and the URL goes back to THIS chat only — that is the whole proof.
+      if (cmd.cmd === "web") {
+        const answer = opts.webLink?.(chat.id) ?? null;
+        if (answer) {
+          console.log(`telegram: /web for guest ${chat.id} — ${answer.ok ? "link sent" : answer.reason}`);
+          await reply(chat.id, undefined, webLinkReply(answer));
+          return;
+        }
+      }
       const refusal = guestCommandRefusal(cmd.cmd);
       if (refusal) {
         // A refused /secret still carried its value: do not leave it lying in a

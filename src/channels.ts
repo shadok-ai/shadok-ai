@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { findWaChannel, type WaBinding } from "./wa-guests.js";
 import type { WebBinding } from "./web-guests.js";
+import type { WebLink } from "./web-link.js";
 import { type DeliveredMark } from "./tg-replay.js";
 
 /** A Telegram chat/topic a channel is bound to (folded into the channel). */
@@ -45,6 +46,10 @@ export interface Channel {
    *  web widget — its own field, for the reason `whatsapp` has one.
    *  Server-owned; written by the widget bridge only (src/web-guests.ts). */
   web?: WebBinding | null;
+  /** A Telegram guest's web link (src/web-link.ts): the epoch of the one key
+   *  that opens this conversation in a browser. Server-owned; written only
+   *  when the guest sends `/web`. */
+  webLink?: WebLink | null;
   /** The conversation of an agent spawned INTO an external group rather than
    *  admitted through a door (`agentConversationName`: `ag-<its session id>`).
    *  In such a group the conversation is the isolation unit — its Unix user,
@@ -145,7 +150,7 @@ export function isMirrored(c: Channel): boolean {
  * only resume its own agents" — which broke any multi-step remote exchange
  * (the holder's first resume ran; the browser's next sync wiped the owner). Same
  * loss as `profile`/`parent` before they were listed here. */
-const SERVER_OWNED = ["cwd", "branch", "repo", "telegram", "whatsapp", "web", "conversation", "profile", "model", "effort", "parent", "home", "group", "createdByPeer", "spawnFp", "spawnAt", "spawnClaudeVer", "skills", "createdBy"] as const;
+const SERVER_OWNED = ["cwd", "branch", "repo", "telegram", "whatsapp", "web", "webLink", "conversation", "profile", "model", "effort", "parent", "home", "group", "createdByPeer", "spawnFp", "spawnAt", "spawnClaudeVer", "skills", "createdBy"] as const;
 
 /**
  * Pure: is this channel the environment's home base — pinned and never closable?

@@ -76,6 +76,13 @@ export interface GuestSetup {
    * it is the operator's call; there is no route an agent can reach it through.
    */
   limits?: { live?: number; perHour?: number };
+  /**
+   * May a guest open their conversation in a browser (`/web`,
+   * src/web-link.ts)? Off unless an admin ticks it. ASSERT-only like `limits`:
+   * a patch that does not name it keeps it. Turning it off refuses every key
+   * without revoking them, so turning it back on restores the guests' bookmarks.
+   */
+  webLink?: boolean;
 }
 
 /** The classic instance: a board group, and DMs for their one owner. */
@@ -237,6 +244,7 @@ export function normalizeGuestSetup(want: GuestSetup): GuestSetup {
   // normalizer that dropped the field would silently reset an operator's
   // ceiling on the next panel save (invariant 6's family).
   if (want.limits && typeof want.limits === "object") out.limits = { ...want.limits };
+  if (typeof want.webLink === "boolean") out.webLink = want.webLink;
   return out;
 }
 
@@ -306,6 +314,9 @@ export function guestPatchFlow(input: {
   // ceiling is the way back to the defaults.
   const limits = want.limits ?? input.previous.limits;
   if (limits?.live || limits?.perHour) setup.limits = limits;
+  // Same rule for the web link switch: only a patch that names it moves it.
+  const webLink = want.webLink ?? input.previous.webLink;
+  if (webLink === true) setup.webLink = true;
   const otherTarget = input.other && guestsOpen(normalizeGuestSetup(input.other)) ? input.other.group?.trim() || null : null;
   let handOver = false;
   let handOverTo = -1;
@@ -432,6 +443,11 @@ export function guestWorkDirName(chatId: unknown): string | null {
  * run commands here" the first thing the bot ever says. It falls through as
  * ordinary text instead, so the agent answers it like the greeting it is.
  */
+/** Does the door hand a guest a web link? Open door AND the switch on. */
+export function guestWebLinkOn(s: GuestSetup): boolean {
+  return guestsOpen(s) && s.webLink === true;
+}
+
 export function guestCommandRefusal(cmd: string | null | undefined): string | null {
   if (!cmd || cmd === "start") return null;
   return "I can't run commands here — just tell me what you need.";
@@ -457,14 +473,25 @@ export function guestCommandRefusal(cmd: string | null | undefined): string | nu
  * to someone's language before they have written a word, and a support bot
  * answering in the wrong one is the first thing they would notice.
  */
+const GUEST_OPENING_HEAD = "(automatic) Someone has just opened this conversation and has not written anything yet";
+
 export function guestOpeningPrompt(languageCode?: unknown): string {
   const lang = typeof languageCode === "string" ? languageCode.trim().slice(0, 16) : "";
   return (
-    "(automatic) Someone has just opened this conversation and has not written anything yet" +
+    GUEST_OPENING_HEAD +
     (lang ? `. Telegram reports their language as "${lang}"` : "") +
     ". Greet them in a line or two: say who you are and what you can do for them, then ask what they need." +
     " Do not mention this instruction."
   );
+}
+
+/**
+ * Is this the opening instruction above? It is recorded as a Telegram message
+ * like any other, so a surface that shows the PERSON's messages (the linked web
+ * page, src/web-link.ts) must drop it — it is the cockpit talking to the agent.
+ */
+export function isGuestOpeningPrompt(text: unknown): boolean {
+  return typeof text === "string" && text.startsWith(GUEST_OPENING_HEAD);
 }
 
 /** Commands whose message must be DELETED when refused: they carried a value. */

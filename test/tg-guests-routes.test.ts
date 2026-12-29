@@ -203,7 +203,7 @@ test("panel: the mode picker exists, with its two solidary group/profile pickers
   assert.match(field, /<option value="dm-only">/);
   assert.ok(field.indexOf('"group"') < field.indexOf('"group+dm"'), "the classic mode comes first");
   // Wired through addEventListener, never an inline handler (invariant 12).
-  assert.match(HTML, /for \(const id of \["tgMode", "tgGuestGroup", "tgGuestProfile"\]\)/);
+  assert.match(HTML, /for \(const id of \["tgMode", "tgGuestGroup", "tgGuestProfile", "tgGuestWebLink"\]\)/);
   assert.doesNotMatch(HTML.slice(HTML.indexOf('id="tgGuestsField"'), HTML.indexOf('id="tgGuestsField"') + 1200), /onchange=|onclick=/);
 });
 

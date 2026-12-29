@@ -46,7 +46,7 @@ export interface Config {
    */
   telegramGuests?: Record<
     string,
-    { mode?: string; on?: boolean; group?: string | null; profile?: string | null; joined?: boolean; limits?: { live?: number; perHour?: number } }
+    { mode?: string; on?: boolean; group?: string | null; profile?: string | null; joined?: boolean; limits?: { live?: number; perHour?: number }; webLink?: boolean }
   >;
   /**
    * Per launch-directory WhatsApp guest door (`src/wa-guests.ts`): the same
@@ -435,6 +435,7 @@ export function guestSetupForCwd(cfg: Config, cwd: string): GuestSetup {
     profile,
     joined: row.joined === true,
     ...(row.limits && typeof row.limits === "object" ? { limits: row.limits } : {}),
+    ...(row.webLink === true ? { webLink: true } : {}),
   });
 }
 
@@ -456,6 +457,7 @@ export function applyGuestSetup(cfg: Config, cwd: string, s: GuestSetup): Config
     profile: s.profile,
     ...(s.joined ? { joined: true } : {}),
     ...(s.limits ? { limits: s.limits } : {}),
+    ...(s.webLink ? { webLink: true } : {}),
   };
   return cfg;
 }
