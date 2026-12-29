@@ -183,10 +183,17 @@ test("the routes ask the verdicts, and the target never comes from an agent's bo
   assert.doesNotMatch(create, /sessionId: (String\()?b\.sessionId/);
   assert.match(mgmt, /function writableWebhook[\s\S]*?webhookWriteVerdict\(/);
   // No write route decides by itself any more.
-  assert.equal((mgmt.match(/requestFromBrowser\(/g) ?? []).length, 2, "only webhookCaller and notePublicOrigin read the browser fact");
-  // The public address is learnt from a person's browser, never from a script on the loopback.
+  assert.equal((mgmt.match(/requestFromBrowser\(/g) ?? []).length, 1, "only webhookCaller reads the write-side browser fact");
+  // The public address is learnt from a person's browser, never from a script
+  // on the loopback — and through the READ check: `/version` is a GET, which a
+  // browser sends without `Origin`, so the write check never learnt anything.
   const note = mgmt.slice(mgmt.indexOf("function notePublicOrigin"), mgmt.indexOf("function webhookCaller"));
-  assert.ok(note.indexOf("requestFromBrowser(req)") < note.indexOf("rememberPublicOrigin("));
+  assert.match(note, /browserRead\([\s\S]*?"sec-fetch-site"/);
+  assert.match(note, /isBrowserPerson\(\{ \.\.\.browserPersonInputs\(req\), sameOrigin: read \}\)/);
+  assert.ok(note.indexOf("isBrowserPerson(") < note.indexOf("rememberPublicOrigin("));
+  // And from the page's own socket, whose handshake always carries Origin
+  // (Chromium sends no Sec-Fetch-* to a plain-HTTP origin).
+  assert.match(src, /wss\.on\("connection", \(ws: WebSocket, req: IncomingMessage\) => \{[\s\S]{0,400}?notePublicOrigin\(req\);/);
 });
 
 test("the skill ships the webhook script, by its full path, to both tiers", async () => {
