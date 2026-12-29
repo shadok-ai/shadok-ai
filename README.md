@@ -527,6 +527,20 @@ Enter to skip; you can add it later from the web UI).
   the defaults. The panel has no field for it yet, and saving from the panel
   leaves what you set alone. Go back to
   **Board group** and every such conversation is closed at once.
+- **Let those people continue on the web** (admin, Telegram panel, under the
+  open-DM door) — tick **Guests can continue on the web (/web)** and a guest who
+  sends `/web` in their private chat gets a link that opens the **same**
+  conversation, with its history, in a chat page this instance hosts: same
+  agent, and what they write on one side shows on the other. The link works
+  **once** and expires after 10 minutes. The page it opens keeps the key in its
+  address, so that address is what they bookmark, and anyone who has it can
+  read and write the conversation. Each new `/web` cuts the previous browser
+  off, so a guest who lost a device just asks again. Nothing is created and
+  nothing counts against the ceiling: no `/web` before a first message, and
+  deleting their agent kills every link. Off by default; turning it off refuses
+  every page without revoking it. The page is served on `/c` and needs the
+  address this instance is reached at (the one you opened the cockpit on, or
+  `SHADOK_PUBLIC_URL`).
 - **Link to a message** — every message (yours and the agent's, and a **room**'s
   too) has a link icon beside the copy icon — both bare icons, their words in a
   tooltip on hover; a click turns the icon into a ✓. It copies a URL like

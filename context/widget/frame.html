@@ -105,12 +105,20 @@
   var TICKET = "__WIDGET_TICKET__";
   var SOCKET = "__WIDGET_WS__";
   var ORIGINS = __WIDGET_ORIGINS__;
+  // No widget id: this page was opened from a Telegram guest's /web link, at
+  // top level (src/web-link.ts). It has no parent to talk to and reads its
+  // single-use code from its path, then keeps the durable key in its fragment —
+  // the address is the bookmark, since a sandboxed page has no storage.
+  var LINKED = WIDGET === "";
+  var linkKey = LINKED ? ((location.hash.match(/(?:^#|&)k=([A-Za-z0-9._-]+)/) || [])[1] || null) : null;
+  var linkCode = LINKED && !linkKey ? ((location.pathname.match(/^\/c\/([A-Za-z0-9_-]{22})$/) || [])[1] || null) : null;
   var $ = function (id) { return document.getElementById(id); };
   var log = $("log"), box = $("box"), send = $("send"), status = $("status");
   var parentOrigin = null, token = null, context = null, page = null;
   var ws = null, ready = false, busy = false, dots = null, ask = null, retry = 0, over = false, started = false;
 
   function toParent(msg) {
+    if (LINKED) return;
     msg.shadokWidget = 1;
     // Before the handshake the parent's origin is unknown and an opaque frame
     // cannot name itself either: only a contentless hello goes out to "*".
@@ -268,7 +276,8 @@
     if (over) return;
     ws = new WebSocket(SOCKET);
     ws.addEventListener("open", function () {
-      ws.send(JSON.stringify({ type: "hello", widget: WIDGET, ticket: TICKET, token: token || undefined }));
+      if (LINKED) ws.send(JSON.stringify(linkKey ? { type: "hello", link: linkKey } : { type: "hello", code: linkCode || "" }));
+      else ws.send(JSON.stringify({ type: "hello", widget: WIDGET, ticket: TICKET, token: token || undefined }));
     });
     ws.addEventListener("message", function (e) {
       var m;
@@ -283,6 +292,19 @@
           if (m.placeholder) box.placeholder = m.placeholder;
           if (m.accent) document.documentElement.style.setProperty("--accent", m.accent);
           if (!started) { started = true; if (m.welcome) theirs(m.welcome); }
+          break;
+        case "key":
+          // The code is spent: from now on the key is what opens this
+          // conversation, and the address carries it (a fragment never reaches
+          // a server or a log).
+          if (LINKED && typeof m.key === "string") {
+            linkKey = m.key;
+            linkCode = null;
+            location.replace("#k=" + m.key);
+          }
+          break;
+        case "expired":
+          closedForGood("This link has expired. Send /web to the bot in Telegram for a new one.");
           break;
         case "token":
           token = m.token;
@@ -347,6 +369,7 @@
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitMessage(); }
   });
   $("close").addEventListener("click", function () { toParent({ type: "close" }); });
+  if (LINKED) $("close").style.display = "none";
 
   window.addEventListener("message", function (e) {
     // Only the page that embeds us, and only if it is one of the widget's sites.
@@ -363,7 +386,12 @@
     else if (m.type === "shown") box.focus();
   });
   send.disabled = true;
-  toParent({ type: "hello" });
+  if (LINKED) {
+    if (linkKey || linkCode) {
+      connect();
+      note("Keep this page's address private: it opens your conversation. Bookmark it to come back.");
+    } else closedForGood("This link is not valid. Send /web to the bot in Telegram for a new one.");
+  } else toParent({ type: "hello" });
 })();
 </script>
 </body>

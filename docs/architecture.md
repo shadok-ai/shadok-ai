@@ -1134,6 +1134,50 @@ Not handled yet: an account minted for a visitor whose first spawn was then
 refused (the space not connected to Claude, say) has no channel row, so
 neither the ceiling nor retention sees it; it stays until the group is deleted.
 
+## A Telegram guest on the web (`src/web-link.ts`)
+
+A guest of the Telegram door can reach their SAME agent from a chat page the
+instance hosts. Nothing new carries the conversation: the page is the widget
+frame opened at top level, the widget bridge drives the agent, the agent's
+`Live` is the one the DM's bridge already follows. What is new is only how a
+browser is allowed in. Spec:
+`docs/superpowers/specs/2026-12-29-telegram-dm-web-link-design.md`.
+
+```
+Telegram DM ── /web ──► bridge ── opts.webLink(chatId) ──► server: rotate epoch, mint code
+                                                    ◄── https://<instance>/c/<code>
+browser ── GET /c/<code> (spends nothing) ── frame.html, linked mode
+        ── /widget/ws  hello{code} ──► widget bridge: redeem → {key} → page sets #k=<key>
+        ── later: /c#k=<key>  hello{link} ── linkHonoured at hello AND at every message
+```
+
+- **The proof travels through the DM.** A web visitor is anonymous and what a
+  page claims about them proves nothing, so a browser never asks to be
+  attached: the DM hands it a single-use code (10 minutes, in memory). The
+  durable key it is traded for is never sent through Telegram.
+- **The GET spends nothing.** Telegram is asked not to preview the link, but a
+  mail scanner or a messenger's link expander that fetches the URL would burn a
+  code spent on GET. The page's own script spends it, over the socket.
+- **The address is the key.** The page runs under the widget's `sandbox` CSP
+  (no `allow-same-origin`): it has no cookie and no storage of its own, which is
+  what makes rendering an agent's Markdown on the cockpit's host safe — and why
+  the key lives in the fragment, which reaches neither a server nor a log.
+- **One browser at a time.** Each `/web` bumps `Channel.webLink.epoch`; only
+  the current epoch is honoured, so a leaked address dies at the next `/web`.
+  The switch off refuses every key WITHOUT bumping, so bookmarks come back
+  when it is turned on again.
+- **Never a new conversation.** The `link` branch of the widget bridge resumes
+  the row the key names or nothing: no admission, no ceiling charge. A row that
+  is no longer a guest DM of the door's group (`isGuestDmRow`) opens nothing.
+- **What the page shows** is the widget's rule set plus the person's own
+  Telegram messages (history and live echoes with origin `telegram`) — minus
+  the opening instruction a `/start` sends (`isGuestOpeningPrompt`), which is
+  recorded as a Telegram message but was written by the cockpit. Its prompts go
+  in with origin `widget` and the conversation's name as `from`, so the DM
+  shows them as `👤 <name> · web page`. A permission prompt is NOT
+  declined from the page, unlike the widget: a Telegram guest answers those in
+  the DM, and a decline from here would take that from them.
+
 ## An external group without the cockpit prompt (`cockpitPromptOff`, `src/groups.ts`)
 
 An admin can have an External group's agents spawned without the pilot prompt

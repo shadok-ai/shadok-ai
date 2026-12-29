@@ -65,6 +65,26 @@ export function renderWidgetFrame(
   });
 }
 
+/**
+ * The same frame, opened at top level from a Telegram guest's `/web`
+ * (src/web-link.ts). No widget, no ticket, no site: an empty widget id is what
+ * tells the page it is a linked one, and it reads its code or key from its own
+ * address. Served with `widgetFrameCsp` and NO origins, i.e.
+ * `frame-ancestors 'none'` — the page is never embedded.
+ */
+export function renderLinkFrame(
+  template: string,
+  input: { nonce: string; socketUrl: string; version: string },
+): string {
+  return renderWidgetFrame(template, {
+    nonce: input.nonce,
+    widget: { id: "", origins: [] },
+    ticket: "",
+    socketUrl: input.socketUrl,
+    version: input.version,
+  });
+}
+
 export const WIDGET_DEFAULT_ACCENT = "#2b6cb0";
 
 export function renderWidgetLoader(

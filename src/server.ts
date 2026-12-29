@@ -211,6 +211,8 @@ import {
   guestPatchFlow,
   guestNotice,
   guestSpawnPlan,
+  guestWebLinkOn,
+  isGuestOpeningPrompt,
   guestWorkDirName,
   normalizeTgMode,
   type GuestSetup,
@@ -311,7 +313,8 @@ import { instanceKey } from "./paths.js";
 import { UsageLedgerStore, ledgerWindows, activeSessions, listTranscripts, encodeProjectDir, sessionScope, type SessionMeta, type Transcript } from "./usage-ledger.js";
 import { addressAdmitted, addressKey, cleanContext, contextBlock, retentionDue, signTicket, webGuestWorkDirName } from "./web-guests.js";
 import { type SocketLike, type WidgetBridge, startWidgetBridge } from "./widget-bridge.js";
-import { isWidgetSocketPath, renderWidgetFrame, renderWidgetLoader, widgetFrameCsp } from "./widget-page.js";
+import { isWidgetSocketPath, renderLinkFrame, renderWidgetFrame, renderWidgetLoader, widgetFrameCsp } from "./widget-page.js";
+import { createLinkCodes, isGuestDmRow, linkHonoured, nextWebLink, signLinkKey, type WebLinkAnswer } from "./web-link.js";
 import {
   loadWidgets,
   publicWidget,
@@ -1166,7 +1169,7 @@ async function startFirstAgent(): Promise<void> {
 }
 function restartTelegram(): void {
   tgBridge.stop();
-  tgBridge = startTelegram(boundPort, tgCookie(), DEPLOYMENT_MODE === "multi-tenant", { mediaDirFor: mediaDirForSession, readAgentFile: readSessionFile, bridgeSecret: TELEGRAM_BRIDGE_SECRET, rooms: roomHooks, onChannelClosed: forgetChannelTriggers });
+  tgBridge = startTelegram(boundPort, tgCookie(), DEPLOYMENT_MODE === "multi-tenant", { mediaDirFor: mediaDirForSession, readAgentFile: readSessionFile, bridgeSecret: TELEGRAM_BRIDGE_SECRET, rooms: roomHooks, onChannelClosed: forgetChannelTriggers, webLink: guestWebLink });
 }
 
 // ── Cron scheduler ───────────────────────────────────────────────────────────
@@ -2594,6 +2597,24 @@ app.get("/widget/frame", (req, res) => {
     }),
   );
 });
+// A Telegram guest's linked page (src/web-link.ts): the widget's frame at top
+// level, never embedded (`frame-ancestors 'none'`). The GET spends nothing —
+// a link previewer or a mail scanner fetching it must not burn the code; the
+// page's own script does, over the socket. Same page for `/c` (a bookmark, the
+// key in its fragment) and `/c/<code>` (the link sent in the DM); one that is
+// unknown, used or expired is told so by the socket, never by this route.
+const sendLinkFrame = (req: express.Request, res: express.Response) => {
+  const nonce = randomBytes(16).toString("base64");
+  res.setHeader("Content-Security-Policy", widgetFrameCsp({ nonce, origins: [], socketOrigin: requestBase(req, true) }));
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.type("html").send(
+    renderLinkFrame(widgetTemplate("frame.html"), { nonce, socketUrl: `${requestBase(req, true)}/widget/ws`, version: OWN_VERSION }),
+  );
+};
+app.get("/c", sendLinkFrame);
+app.get(/^\/c\/[A-Za-z0-9_-]{22}$/, sendLinkFrame);
 // The frame's two libraries, as public twins of `/vendor/…` (which sit behind
 // the gate; the frame has no cookie). Public packages, nothing more.
 app.get("/widget/vendor/marked.js", (_req, res) => res.sendFile(markedUmd, { dotfiles: "allow" }));
@@ -9874,6 +9895,8 @@ app.put("/telegram", async (req, res) => {
       mode: normalizeTgMode(g.mode),
       group: typeof g.group === "string" ? String(g.group) : null,
       profile: typeof g.profile === "string" ? String(g.profile) : null,
+      // The web link switch, when the request names it (assert-only).
+      ...(typeof g.webLink === "boolean" ? { webLink: g.webLink } : {}),
       // The admission ceiling, when the request names one. The panel does not,
       // so omitting it KEEPS what the operator set (`guestPatchFlow`); an
       // explicitly empty ceiling goes back to the defaults.
@@ -9971,6 +9994,32 @@ wss.on("error", (err: NodeJS.ErrnoException) => {
 // pong is dropped.
 startHeartbeat(wss, Number(process.env.SHADOK_WS_PING_MS ?? 25000));
 
+// ── A Telegram guest's web link (src/web-link.ts) ──────────────────────────
+// `/web` in a guest's DM rotates their conversation's link and sends back a
+// single-use URL; the hosted page (`/c/<code>`) spends the code over the
+// widget socket and keeps the durable key in its fragment. Codes live in
+// memory: a restart costs the guest one more `/web`, nothing else.
+const webLinkCodes = createLinkCodes();
+
+/** The Telegram door's group while it hands out web links, else null. */
+function webLinkGroup(): string | null {
+  const setup = guestSetupForCwd(loadConfig(), process.cwd());
+  return guestWebLinkOn(setup) ? setup.group : null;
+}
+
+function guestWebLink(chatId: number): WebLinkAnswer | null {
+  const group = webLinkGroup();
+  if (!group) return null;
+  const row = loadChannels().find((c) => c.telegram?.chatId === chatId && isGuestDmRow(c, group));
+  if (!row) return { ok: false, reason: "no-conversation" };
+  // The address the guest's browser will reach: the one this instance was
+  // last opened at (or SHADOK_PUBLIC_URL). Never guessed from a Telegram update.
+  if (!publicOrigin) return { ok: false, reason: "no-address" };
+  const link = nextWebLink(row.webLink, Date.now());
+  upsertChannel({ sessionId: row.sessionId, webLink: link });
+  return { ok: true, url: `${publicOrigin}/c/${webLinkCodes.mint(row.sessionId, link.epoch, Date.now())}` };
+}
+
 // ── The web widget's visitor socket ─────────────────────────────────────────
 // Public, outside the password gate, and NEVER `/ws`: it carries no cookie and
 // no account. Its page is sandboxed into an opaque origin, so a browser
@@ -10044,7 +10093,16 @@ function widgetBridge(): WidgetBridge {
     isExternalGroup: (id) => loadGroups().find((g) => g.id === id)?.nature === "external",
     isLive: (id) => sessions.has(id),
     finalOnly: sessionFinalOnly,
-    history: (id) => {
+    link: {
+      redeem: (code) => {
+        const c = webLinkCodes.consume(code, Date.now());
+        return c ? signLinkKey(signingSecret(), c.sessionId, c.epoch) : null;
+      },
+      honoured: (key) =>
+        linkHonoured({ secret: signingSecret(), key, channels: loadChannels(), guestGroup: webLinkGroup() }),
+      title: () => titleForCwd(loadConfig(), process.cwd()) || undefined,
+    },
+    history: (id, door) => {
       const ch = loadChannels().find((c) => c.sessionId === id);
       if (!ch?.cwd) return [];
       const turns: { role: "visitor" | "agent"; text: string; at?: number }[] = [];
@@ -10053,7 +10111,14 @@ function widgetBridge(): WidgetBridge {
         // from the cockpit, a file card, a shell exchange: not theirs to see.
         const at = typeof t.at === "number" ? { at: t.at } : {};
         if (t.role === "assistant" && t.text.trim()) turns.push({ role: "agent", text: t.text, ...at });
-        else if (t.role === "user" && t.origin === "widget" && t.text.trim()) turns.push({ role: "visitor", text: t.text, ...at });
+        // On a Telegram guest's linked page, their DM messages are theirs too —
+        // but not the opening instruction a /start sends, which the cockpit wrote.
+        else if (
+          t.role === "user" &&
+          (t.origin === "widget" || (door === "link" && t.origin === "telegram" && !isGuestOpeningPrompt(t.text))) &&
+          t.text.trim()
+        )
+          turns.push({ role: "visitor", text: t.text, ...at });
       }
       return turns.slice(-200);
     },
@@ -16496,7 +16561,7 @@ server.listen(port, HOST, () => {
   // the internal auth cookie so it gets through the GUI password gate. The
   // handle + bound port let /telegram restart it hot when the config changes.
   boundPort = port;
-  tgBridge = startTelegram(port, tgCookie(), DEPLOYMENT_MODE === "multi-tenant", { mediaDirFor: mediaDirForSession, readAgentFile: readSessionFile, bridgeSecret: TELEGRAM_BRIDGE_SECRET, rooms: roomHooks, onChannelClosed: forgetChannelTriggers });
+  tgBridge = startTelegram(port, tgCookie(), DEPLOYMENT_MODE === "multi-tenant", { mediaDirFor: mediaDirForSession, readAgentFile: readSessionFile, bridgeSecret: TELEGRAM_BRIDGE_SECRET, rooms: roomHooks, onChannelClosed: forgetChannelTriggers, webLink: guestWebLink });
   // WhatsApp link (step 1: linking only). Never fails the boot: a missing
   // library or a refused deployment is a panel state, not an error.
   try {

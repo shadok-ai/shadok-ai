@@ -4602,6 +4602,7 @@
         <select id="tgGuestGroup" style="flex:1;min-width:160px" title="The group their agents live in — Private (one Unix user for the group) or External (one per conversation)"></select>
         <select id="tgGuestProfile" style="flex:1;min-width:160px" title="The profile their agents run on — this is what defines the job"></select>
       </div>
+      <label class="check" id="tgGuestWebLinkRow" title="A guest who sends /web gets a one-time link that opens the SAME conversation in their browser"><input type="checkbox" id="tgGuestWebLink"><span>Guests can continue on the web (/web)</span></label>
       <p class="check-hint" id="tgGuestsNote"></p>
     </div>
     <p class="sec-note">Applies live — running sessions are not interrupted.</p>
@@ -19109,6 +19110,9 @@
     );
     const mode = $("tgMode");
     mode.value = ["group", "group+dm", "dm-only"].includes(g.mode) ? g.mode : "group";
+    // Only meaningful while the door is open: a guest is who sends /web.
+    $("tgGuestWebLink").checked = g.webLink === true;
+    $("tgGuestWebLinkRow").hidden = mode.value === "group";
     // The prerequisites are stated on the options themselves rather than
     // discovered through a failed save: an open mode needs a restricted group
     // to put people in, and `group+dm` also needs the bot's DMs paired — with
@@ -20330,6 +20334,7 @@
       mode: $("tgMode").value,
       group: $("tgGuestGroup").value || null,
       profile: $("tgGuestProfile").value || null,
+      webLink: $("tgGuestWebLink").checked,
     };
     const r = await fetch("/telegram", {
       method: "PUT",
@@ -20340,7 +20345,7 @@
     if (!r.ok) alert(body.error || "update failed");
     loadTelegram();
   }
-  for (const id of ["tgMode", "tgGuestGroup", "tgGuestProfile"]) {
+  for (const id of ["tgMode", "tgGuestGroup", "tgGuestProfile", "tgGuestWebLink"]) {
     $(id).addEventListener("change", saveGuests);
   }
   $("tgTokenSave").addEventListener("click", () => {
