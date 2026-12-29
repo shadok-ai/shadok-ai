@@ -122,6 +122,24 @@ export function browserOrigin(
 }
 
 /**
+ * The same question for a READ: a browser sends no `Origin` on a same-origin
+ * GET (nor on a navigation), so `browserOrigin` is false for every GET a page
+ * makes. What a browser does send on every request is `Sec-Fetch-Site`, and a
+ * page script cannot set it. A loopback process could forge it — exactly as it
+ * could forge `Origin`, so this widens nothing: the person's cookie, asked for
+ * beside it, remains what proves a person.
+ */
+export function browserRead(
+  origin: string | undefined,
+  host: string | undefined,
+  fetchSite: string | undefined,
+  extraAllowed: string[] = [],
+): boolean {
+  if (origin && origin.trim()) return originAllowed(origin, host, extraAllowed);
+  return fetchSite === "same-origin";
+}
+
+/**
  * Is this request from a process on THIS machine, reaching us directly?
  *
  * The gate on an agent's session key (`x-shadok-session-key`). That key never

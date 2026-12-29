@@ -680,7 +680,7 @@ import { isNewer } from "./version.js";
 import { RELOAD_EXIT_CODE, UPDATE_EXIT_CODE } from "./supervisor.js";
 import { acquireInstanceLock, releaseInstanceLock } from "./lock.js";
 import { bindRefusal, originAllowed, parseOrigins, resolveHost,
-  browserOrigin, isLocalCaller, hostHeaderAllowed, hostRefusal, parseAllowedHosts,
+  browserOrigin, browserRead, isLocalCaller, hostHeaderAllowed, hostRefusal, parseAllowedHosts,
   clientAddress, requestIsHttps, type HostPolicy,
 } from "./net.js";
 import { AttemptLimiter, LOGIN_LIMITS, loginKeys } from "./login-limit.js";
@@ -2146,7 +2146,7 @@ function brandView(): { instance: string; theme: string | null } {
 
 /** This request's own origin, as a preview bot reached it — `og:image` and
  *  `og:url` must be absolute. Behind a TLS proxy, its forwarded scheme. */
-function requestOrigin(req: express.Request): string {
+function requestOrigin(req: IncomingMessage): string {
   const sock = req.socket as { remoteAddress?: string; encrypted?: boolean } | undefined;
   const https = requestIsHttps(!!sock?.encrypted, sock?.remoteAddress, req.headers);
   return `${https ? "https" : "http"}://${req.headers.host ?? "localhost"}`;
@@ -4617,11 +4617,24 @@ const AGENT_WEBHOOKS = agentWebhooksEnabled(process.env.SHADOK_AGENT_WEBHOOKS);
 /** The cockpit's address as the outside world reaches it: the operator's word
  *  (`SHADOK_PUBLIC_URL`) first, else the last one a signed-in browser used. */
 let publicOrigin: string | null = publicOriginOf(process.env.SHADOK_PUBLIC_URL) ?? loadPublicOrigin();
-function notePublicOrigin(req: express.Request): void {
+function notePublicOrigin(req: IncomingMessage): void {
   if (publicOriginOf(process.env.SHADOK_PUBLIC_URL)) return;
   // Only a person's own browser: its Host passed the gate and the same-origin
-  // check, where a script on the loopback could claim any name it liked.
-  if (!requestFromBrowser(req)) return;
+  // check, where a script on the loopback could claim any name it liked. The
+  // READ form of that check, because the routes that learn the address are
+  // mostly GETs (`/version`, fetched by every page at load), and a browser sends no
+  // `Origin` on a same-origin GET: with `requestFromBrowser` only a widget save
+  // ever taught it, and `/web` answered "not available" on a cockpit that had
+  // been open in a browser all along. `Sec-Fetch-Site` stands in for it — but
+  // Chromium sends it only to an HTTPS (or localhost) origin, so the page's
+  // `/ws` handshake, which always carries `Origin`, is a caller too.
+  const read = browserRead(
+    req.headers.origin as string | undefined,
+    req.headers.host as string | undefined,
+    req.headers["sec-fetch-site"] as string | undefined,
+    EXTRA_ORIGINS,
+  );
+  if (!isBrowserPerson({ ...browserPersonInputs(req), sameOrigin: read })) return;
   publicOrigin = rememberPublicOrigin(requestOrigin(req), publicOrigin);
 }
 
@@ -14425,6 +14438,10 @@ function maybeScheduleRetry(s: Live) {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 wss.on("connection", (ws: WebSocket, req: IncomingMessage) => {
+  // Every open page holds this socket, and a browser's handshake always
+  // carries `Origin` — the one request that reliably teaches the address
+  // (`notePublicOrigin`; the bridge and pilotctl send no Origin, so never).
+  notePublicOrigin(req);
   // Who is on the other end, resolved ONCE at connect. A browser must not be
   // able to claim someone else's name by editing a frame, so THIS — not
   // `msg.from` — is what a web prompt is attributed to.

@@ -9,6 +9,7 @@ import {
   parseOrigins,
   resolveHost,
   browserOrigin,
+  browserRead,
 } from "../src/net.js";
 
 // ── Listening interface ──────────────────────────────────────────────────
@@ -134,4 +135,16 @@ test("isLocalCaller: loopback relayed by a same-host proxy is NOT local", () => 
   assert.equal(isLocalCaller("127.0.0.1", { "x-real-ip": "203.0.113.7" }), false);
   assert.equal(isLocalCaller("127.0.0.1", { forwarded: "for=203.0.113.7" }), false);
   assert.equal(isLocalCaller("::1", { "x-forwarded-host": "cockpit.example.com" }), false);
+});
+
+test("browserRead: a same-origin GET carries no Origin, only Sec-Fetch-Site", () => {
+  // What a browser really sends on the page's `fetch("/version")`.
+  assert.equal(browserRead(undefined, "cockpit.example", "same-origin"), true);
+  // A navigation typed in the bar, a cross-site page, a script with neither header.
+  assert.equal(browserRead(undefined, "cockpit.example", "none"), false);
+  assert.equal(browserRead(undefined, "cockpit.example", "cross-site"), false);
+  assert.equal(browserRead(undefined, "cockpit.example", undefined), false);
+  // An Origin, when present, decides — a foreign one is not rescued by the header.
+  assert.equal(browserRead("https://cockpit.example", "cockpit.example", undefined), true);
+  assert.equal(browserRead("https://evil.example", "cockpit.example", "same-origin"), false);
 });
