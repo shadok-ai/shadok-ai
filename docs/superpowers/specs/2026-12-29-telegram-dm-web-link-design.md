@@ -93,11 +93,10 @@ its own label so no token of one kind verifies as another.
   while a channel row exists with that `sessionId`, a Telegram guest binding,
   and `webLink.epoch === epoch`. Erasing the conversation (deleting the agent,
   deleting the group) kills every key.
-- **Each `/web` rotates the epoch [CALL]**: a new link revokes the previous
+- **Each `/web` rotates the epoch [OPERATOR, 2026-12-29]**: a new link revokes the previous
   browser. One web browser at a time is the safer default for a credential
   that sits in an address bar; the guest who lost a device just sends `/web`
-  again. *(Question for the operator: keep rotation, or allow several browsers
-  at once?)*
+  again.
 
 The channel row gains `webLink?: { epoch: number; issuedAt: number }` —
 server-owned, like `web` and the Telegram binding, never writable through
